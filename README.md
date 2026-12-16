@@ -11,7 +11,8 @@ pip install -r requirements-dev.txt
 copy .env.example .env
 ```
 
-`.env`의 `DATABASE_URL`을 채웁니다(설명은 `.env.example` 안에 있습니다).
+`.env`의 값을 채웁니다(칸마다 설명이 `.env.example` 안에 있습니다).
+`DATABASE_URL`, `JWT_SECRET`은 꼭 필요하고, Google·카카오 키가 아직 없으면 `DEV_LOGIN=true`로 두고 테스트합니다.
 
 PowerShell에서 Activate.ps1 실행이 막히면 한 번만 실행합니다:
 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
@@ -32,12 +33,31 @@ uvicorn app.main:app --reload
 pytest
 ```
 
+로그인 흐름 통합 테스트(`tests/test_auth_db.py`)는 `TEST_DATABASE_URL`이 있을 때만 돕니다.
+테스트용 사용자를 실제로 만들기 때문에 **로컬 테스트 DB 주소만** 넣고, Supabase 운영 DB 주소는 넣지 않습니다.
+
+## 지금 있는 API
+
+| 메서드 | 경로 | 내용 |
+|---|---|---|
+| GET | `/health`, `/health/db` | 서버·DB 연결 확인 |
+| POST | `/auth/{google\|kakao}/login` | 소셜 로그인 → 자체 토큰 발급 (`sec.login`) |
+| POST | `/auth/refresh` | 리프레시 토큰 교체, 30초 동시 갱신 유예, 재사용 감지 (`sec.rotate_session`) |
+| POST | `/auth/logout` | 이 기기 세션 폐기, 푸시 토큰 삭제 |
+| GET | `/me` | 가입 단계·기본 정보 |
+| DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
+
+에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
+
 ## 폴더 구조
 
 ```
 app/
   main.py          FastAPI 앱 (Vercel이 이 파일의 app을 찾습니다)
   core/config.py   환경변수(.env) 읽기
+  core/errors.py   명세 A1 에러 형식
+  core/security.py 액세스 JWT, 리프레시 토큰
+  api/deps.py      인증(Bearer 토큰 → 사용자), 세션·가입 단계 확인
   db/session.py    DB 연결, RLS용 사용자 트랜잭션
   api/routers/     엔드포인트 (기능별 파일)
   schemas/         요청·응답 모델 (Pydantic)
@@ -49,4 +69,5 @@ tests/
 ## 배포 (Vercel)
 
 저장소를 Vercel에 연결하면 `requirements.txt`와 `.python-version`(3.12)을 보고 자동으로 빌드합니다.
-Vercel 프로젝트 설정의 Environment Variables에 `DATABASE_URL`, `APP_ENV=production`을 넣습니다.
+Vercel 프로젝트 설정의 Environment Variables에 `DATABASE_URL`, `APP_ENV=production`, `JWT_SECRET`(로컬과 다른 값),
+`GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`를 넣습니다. 바꾼 뒤에는 Redeploy해야 반영됩니다.

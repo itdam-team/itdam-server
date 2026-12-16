@@ -11,13 +11,17 @@ def connect() -> psycopg.Connection:
     return psycopg.connect(get_settings().database_url, prepare_threshold=None)
 
 
+def set_user_context(conn: psycopg.Connection, user_id: int, session_id: int) -> None:
+    """RLS가 본인 행만 보이도록 이 트랜잭션에만 app.user_id / app.session_id를 설정한다."""
+    conn.execute(
+        "SELECT set_config('app.user_id', %s, true), set_config('app.session_id', %s, true)",
+        (str(user_id), str(session_id)),
+    )
+
+
 @contextmanager
 def user_transaction(user_id: int, session_id: int) -> Iterator[psycopg.Connection]:
-    """RLS가 본인 행만 보이도록 트랜잭션 안에서 app.user_id / app.session_id를 설정한다."""
     with connect() as conn:
         with conn.transaction():
-            conn.execute(
-                "SELECT set_config('app.user_id', %s, true), set_config('app.session_id', %s, true)",
-                (str(user_id), str(session_id)),
-            )
+            set_user_context(conn, user_id, session_id)
             yield conn

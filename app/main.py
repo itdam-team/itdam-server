@@ -1,7 +1,11 @@
 from fastapi import FastAPI
 
-from app.api.routers import health
+from app.api.routers import auth, health, me
+from app.core import errors
 
 app = FastAPI(title="잇담 API", version="0.3.1")
+errors.install(app)
 
 app.include_router(health.router)
+app.include_router(auth.router)
+app.include_router(me.router)

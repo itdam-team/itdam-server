@@ -9,6 +9,27 @@ class Settings(BaseSettings):
     app_env: str = "local"
     database_url: str = ""
 
+    # 자체 토큰(A2)
+    jwt_secret: str = ""
+    access_token_ttl: int = 3600  # 1시간
+    refresh_token_ttl: int = 60 * 24 * 3600  # 60일
+    refresh_grace_seconds: int = 30
+
+    # 소셜 로그인. GOOGLE_CLIENT_IDS는 쉼표로 여러 개(웹·안드로이드 클라이언트 ID)
+    google_client_ids: str = ""
+    kakao_app_id: str = ""
+
+    # 키 없이 테스트할 때만 켠다. production에서는 켜도 무시한다
+    dev_login: bool = False
+
+    @property
+    def google_audiences(self) -> list[str]:
+        return [x.strip() for x in self.google_client_ids.split(",") if x.strip()]
+
+    @property
+    def dev_login_enabled(self) -> bool:
+        return self.dev_login and self.app_env != "production"
+
 
 @lru_cache
 def get_settings() -> Settings:
