@@ -1,0 +1,2344 @@
+# yaml-language-server: $schema=https://spec.openapis.org/oas/3.1/schema/2022-10-07
+openapi: 3.1.0
+info:
+  title: 잇담 MVP API
+  version: 0.3.1-draft
+  summary: 화면정의서 최종(12/12) + OCR 결과 형식(10/24 최종 수정본) 반영. 12/10 명세 리뷰 16건, 12/15 앱 요청 포함
+  description: |
+    - 근거: Figma "잇담 찐막" '화면정의서 - 최종' 섹션(12/12 변경 포함), 12/10 명세 리뷰(A/M/R 16건), OCR 결과 형식(01_ocr_schema.json, 10/24 회의 최종 수정본), MVP PRD R06
+    - DB: 02_DB_명세서_초안.md (v0.3.1). 바뀐 곳 목록은 03_API_명세서_요약.md "v0.3.1 변경 내역" · "v0.3 변경 내역"
+    - 🔸 표시는 아직 "결정 필요"인 값을 제안값으로 넣은 곳입니다.
+
+    ## 공통 규칙
+    - 인증: `Authorization: Bearer <access_token>`. 웹 레포트(`/public/**`)와 동의 문서(`/consent-docs`)만 인증 없음.
+    - 모든 호출은 로그인한 본인의 기록만 다룹니다. 다른 사용자의 id를 넣으면 404.
+    - 판단 금지: 응답에 정상·이상, 위험, 권고, 복약률, 요약 문장을 넣지 않습니다. 사용자가 적은 문장은 그대로 돌려줍니다.
+    - 로그 금지: 약 이름·묶음 이름·질환·메모·질문·수치·열람 토큰·OCR 원문은 서버 로그·에러 리포트에 남기지 않습니다.
+
+    ### R1. "오늘" = KST
+    - 서버의 "오늘"은 항상 `Asia/Seoul` 날짜입니다. 서버·DB 시간대 설정(UTC)과 상관없이 `now() AT TIME ZONE 'Asia/Seoul'`의 날짜로 계산합니다.
+    - 이 기준을 쓰는 곳: 앞날짜 복약 체크 거절(`FUTURE_DATE`), [진료 시작] 가능 여부·진료 상태(`TODAY`), `days_left`, 진료 일정 과거 날짜 검사, 진행도의 `is_future`, 알림 배치, 약 일정 버전의 적용일(R3).
+    - 날짜는 `YYYY-MM-DD`(KST 기준 날짜), 시각은 ISO 8601이며 응답은 `+09:00`으로 내려줍니다.
+
+    ### R3. id 유지 · 지난 기록 보존
+    - 목록을 통째로 보내는 PUT(`/intake/*`, `/med-bundles/{id}`)도 서버는 **지우고 다시 넣지 않고** id 기준으로 차이만 반영합니다. 같은 기록의 id는 수정 뒤에도 그대로입니다.
+    - `id` 없이 온 진단 항목이 기존(지워진 것 포함) 항목과 같은 병(`disease_code` 같음, 직접 입력은 이름 같음)이면 그 id를 되살려 씁니다. (v0.3부터 진료는 진단 항목 id가 아니라 `disease_choice`로 병을 고르므로 진료와 진단 항목은 연결되지 않습니다.)
+    - 진단 항목 삭제는 숨김 처리(소프트 삭제)입니다.
+    - 약의 먹는 일정(시간대 · 기간 · 계속 여부 · 필요할 때)을 바꾸면 **오늘부터** 새 일정이 적용되고, 어제까지의 날짜는 예전 일정으로 셉니다. 오늘 만든 일정을 오늘 다시 고치면 덮어씁니다. 이름 · 한 번에 먹는 양 · 용법 · 주의사항은 오타 정정으로 보고 지난 날짜에도 반영합니다.
+    - 묶음에서 뺀 약, 삭제한 묶음은 **오늘부터** 안 보입니다. 어제까지의 날짜에는 그대로 나오고 체크 기록도 남습니다.
+    - 먹기 시작한 날(`start_date`) 수정은 정정으로 보고 지난 날짜에도 반영합니다(🔸).
+
+    ### R5. 생략한 칸 처리
+    - 목록 안의 기존 항목(`id` 있음)은 **보내지 않은 칸은 그대로 두고**, `null`을 보낸 칸만 지웁니다. 새 항목(`id` 없음)은 보내지 않은 칸이 비어 있는 상태로 만들어집니다.
+    - 그래서 01-05에서 병만 다시 보내도 01-06에서 적은 시기 · 병원 · 치료 여부는 남습니다.
+    - 목록에 없는 기존 항목은 삭제됩니다(R3에 따라 진단은 숨김).
+    - 이 규칙은 `/intake/*`의 모든 항목과 `/appointments/{id}/memo`에 똑같이 적용합니다.
+
+    ### A1. 에러 코드
+    앱은 HTTP 상태가 아니라 `code`로 처리를 나눕니다. `action`은 앱이 할 일입니다.
+
+    | HTTP | code | 상황 | action |
+    |---|---|---|---|
+    | 400 | `VALIDATION_FAILED` | 입력 형식 · 길이 · 필수값 위반. `fields`에 칸별 이유 | 칸 표시 |
+    | 400 | `PAST_DATE` | 진료 · 다음 진료 날짜가 오늘(KST)보다 과거 | 칸 표시 |
+    | 400 | `REQUIRED_CONSENTS_MISSING` | 가입 동의 4개 중 빠짐 | 동의 안내 |
+    | 400 | `CONSENT_NOT_WITHDRAWABLE` | MVP에서 철회할 수 없는 동의 | 안내 |
+    | 401 | `ACCESS_TOKEN_EXPIRED` | 액세스 토큰 만료 | 갱신 후 재시도 |
+    | 401 | `ACCESS_TOKEN_INVALID` | 서명 · 형식 오류, 탈퇴한 사용자 | 다시 로그인 |
+    | 401 | `REFRESH_TOKEN_INVALID` | 리프레시 토큰 만료 · 폐기 · 없음 | 다시 로그인 |
+    | 401 | `REFRESH_TOKEN_REUSED` | 이미 바꾼 리프레시 토큰을 유예 시간 뒤 다시 씀(탈취 의심, 세션 폐기) | 다시 로그인 |
+    | 401 | `SOCIAL_TOKEN_INVALID` | Google · 카카오 토큰 검증 실패 | 소셜 로그인 다시 |
+    | 403 | `SIGNUP_INCOMPLETE` | 가입 단계가 DONE이 아닌데 기능 API 호출. `details.signup_step` | 해당 가입 화면 |
+    | 404 | `NOT_FOUND` | 없거나 본인 기록 아님 | 목록 새로고침 |
+    | 409 | `SIGNUP_STEP_MISMATCH` | 동의 전에 기본 정보 저장 | 동의 화면 |
+    | 409 | `DOCTOR_VIEW_CONSENT_REQUIRED` | 의료진 열람 동의 없이 QR · 공개 설정 | 동의 안내(05-03) |
+    | 409 | `NO_VISIBLE_ITEMS` | 공개할 항목이 하나도 없음 | 안내 |
+    | 409 | `FUTURE_DATE` | 앞날짜 복약 체크 | 안내 |
+    | 409 | `MEDICATION_NOT_DUE` | 그 날짜 · 시간대에 먹지 않는 약을 체크 | 화면 새로고침 |
+    | 409 | `NOT_TODAY_APPOINTMENT` | 오늘이 아닌 진료를 시작 | 화면 새로고침 |
+    | 409 | `FUTURE_APPOINTMENT` | 아직 오지 않은 진료에 요약 저장 | 안내 |
+    | 409 | `MEASUREMENT_TYPE_MISMATCH` | 그 진료에 없는 수치 칸 저장 | 화면 새로고침 |
+    | 409 | `OCR_NOT_READY` | 읽기가 끝나지 않았거나 실패한 OCR로 묶음 등록 | 결과 다시 조회 |
+    | 409 | `OCR_JOB_EXPIRED` | 사진 · 결과가 이미 지워진 OCR | 다시 촬영 |
+    | 409 | `BUNDLES_EXIST` | 등록된 약 묶음이 있는데 문진 4번을 없어요 · 잘 몰라요로 바꾸면서 삭제 확인(`delete_registered_bundles`)이 없음 | 01-12 삭제 확인 팝업 |
+    | 410 | `SHARE_LINK_UNAVAILABLE` | 웹 레포트 만료 · 폐기 · 없음(구분 안 함) | 웹 안내 |
+    | 413 | `IMAGE_TOO_LARGE` | 사진 🔸 10MB 초과 | 다시 촬영 |
+    | 415 | `UNSUPPORTED_IMAGE` | JPEG · PNG · HEIC 아님 | 다시 촬영 |
+    | 429 | `RATE_LIMITED` | 요청 과다. `Retry-After` 헤더 | 잠시 뒤 재시도 |
+    | 500 | `INTERNAL_ERROR` | 서버 오류 | 재시도 |
+    | 503 | `SERVICE_UNAVAILABLE` | 점검 · 외부 의존(OCR 엔진 등) 장애 | 잠시 뒤 재시도 |
+
+    - 401 · 403(`SIGNUP_INCOMPLETE`) · 429 · 500 · 503과 400 `VALIDATION_FAILED`는 모든 API 공통이라 엔드포인트마다 적지 않았습니다.
+    - 가입 중(`signup_step`이 CONSENT · PROFILE)에도 부를 수 있는 API: `GET /me`, `GET /me/consents`, `POST /me/consents`, `PUT /me/profile`(CONSENT 단계면 409 `SIGNUP_STEP_MISMATCH`), `PUT /push-tokens`, `GET /consent-docs`, `POST /auth/refresh`, `POST /auth/logout`, `DELETE /me`(🔸 가입 도중 탈퇴). 나머지는 모두 403 `SIGNUP_INCOMPLETE`입니다.
+    - 에러 본문의 `message`는 개발자용입니다. 앱 문구로 쓰지 않습니다. 건강정보는 `message`에 넣지 않습니다.
+
+    ### A2. 토큰 수명 · 갱신
+    - 액세스 토큰: JWT(HS256), 🔸 1시간(`expires_in=3600`). 클레임은 `sub`(user id), `sid`(세션 id), `exp`, `iat`만. 건강정보 · 이름 없음.
+    - 리프레시 토큰: 32바이트 랜덤 문자열, 🔸 60일. 갱신할 때마다 새 토큰으로 바꾸고 만료를 60일 연장(사용 중이면 로그인 유지).
+    - 세션은 기기(`device_id`)마다 하나입니다. 같은 기기에서 다시 로그인하면 그 기기의 이전 세션을 폐기합니다.
+    - 동시 갱신: 직전 리프레시 토큰으로 🔸 30초 안에 다시 갱신하면 **같은 새 리프레시 토큰**(액세스 토큰은 새로 서명)을 다시 돌려줍니다(앱의 두 요청이 동시에 갱신해도 둘 다 성공하고 같은 리프레시 토큰을 갖게 됨). 30초가 지난 뒤 직전 토큰이 다시 오면 `REFRESH_TOKEN_REUSED`로 세션을 폐기합니다.
+    - 앱 쪽 권장: 갱신 요청은 한 번에 하나만(single-flight) 보내고, 나머지 요청은 그 결과를 기다렸다 재시도합니다. 유예 30초는 백그라운드 작업 등 이것으로 못 막는 경우를 위한 것입니다.
+
+    ### A3. 푸시 메시지 형식 (FCM)
+    - 잠금화면 문구에는 약 · 묶음 · 병 · 병원 이름과 수치를 넣지 않습니다. FCM 서버로 가는 페이로드에도 넣지 않습니다.
+    - 형식: `notification`(고정 문구) + `data`(id만). 앱은 알림을 누르면 `data`로 화면을 열고, 내용은 인증된 API(`/notifications`, `/home`)로 가져옵니다.
+    - `data` 키(모두 문자열): `type`(APPOINTMENT · MEDICATION. MEDICATION_NO_CHECK는 06-04 최종에서 MVP 제외라 보내지 않음), `notification_id`, `target_date`(YYYY-MM-DD), `slot`(복약만, MORNING 등), `appointment_id`(진료만).
+    - 고정 문구(🔸 디자이너 확정 전):
+      - MEDICATION: 제목 "{아침|점심|저녁|자기 전} 약 챙길 시간이에요", 본문 "눌러서 복약을 체크해 주세요"
+      - APPOINTMENT: 제목 "오늘 진료 일정이 있어요", 본문 "눌러서 진료 준비 메모를 확인해 주세요"
+      - (MVP 제외) MEDICATION_NO_CHECK: 제목 "오늘 복약 체크가 남아 있어요", 본문 "눌러서 확인해 주세요"
+      - 진료 알림은 진료 날 08:00, 복약 알림은 06-03 시간 설정값에 보냅니다. 두 알림 모두 기본값 켜짐(06-03).
+    - Android: `android.priority=high`, `collapse_key`=`{type}-{target_date}-{slot}`. iOS: `apns-collapse-id` 같은 값.
+    - Android 알림 채널: `android.notification.channel_id`를 알림 종류별로 넣습니다. 값은 앱이 정해 알려 줍니다(🔸 앱이 정하기 전 자리값: MEDICATION → `medication`, APPOINTMENT → `appointment`). 서버는 종류 → 채널 id 대응표를 설정으로 둡니다.
+    - 앱 안 알림 목록(06-04, `GET /notifications`)은 로그인한 사용자만 보므로 묶음 · 병원 이름이 들어간 문구를 그대로 줍니다.
+
+    ### OCR (서버에서 실행)
+    - 앱이 사진을 올리면 잇담 서버가 글자를 읽고(🔸 엔진 미정) OCR 결과 형식(01_ocr_schema.json, 10/24 최종 수정본)으로 받습니다. 받는 칸: 조제일 · 병원 · 약국, 약마다 약 이름 · 성분 · 함량 · 1회 투약량 · 단위 · 1일 횟수 · **복용 시점 문장**(`administration_timing`) · 투약일수 · 주의사항 · 표 숫자 원문 · 확인 필요 여부.
+    - 외부 OCR API를 쓰면 사진이 그 회사로 넘어가므로 개인정보 처리방침에 처리 위탁으로 적어야 합니다.
+    - 읽지 못했거나 애매한 칸은 `needs_check`에 넣고 값은 `null`로 둡니다(추측해 채우지 않음). 앱은 "확인 필요"로 표시하고, 하나라도 남으면 04-05 [저장하기]를 막습니다.
+    - 서버는 OCR 결과로 약을 바로 만들지 않습니다. 사용자가 확인 화면(04-05)에서 확인 · 수정해 `POST /med-bundles`로 보낸 값만 약으로 저장합니다. 그래서 확인 안 된 값으로 일정 · 알림이 생기지 않습니다.
+    - 사진과 OCR 결과는 묶음 등록 즉시, 다시 찍기 · 취소(`DELETE /ocr-jobs/{id}`) 즉시, 아니면 🔸 24시간 뒤 지웁니다.
+
+    #### 복용 시점 문장 → 시간대 · 용법 (백엔드 정규화)
+    OCR은 언제 · 어떻게 먹는지를 문장 하나로 줍니다(예 "저녁식사와 함께", "식사와 관계없이 일정한 시간에"). 앱 칸은 시간대 칩(`slots`)과 용법(`meal_relation`)이라서 **서버가 문장을 칸으로 나눕니다.** 원문은 버리지 않고 `timing_raw`로 함께 주며, 저장할 때 `instruction_raw`로 보관합니다.
+    | 문장에 있는 말 | 결과 |
+    |---|---|
+    | 아침 · 조식 | slots += MORNING |
+    | 점심 · 중식 | slots += LUNCH |
+    | 저녁 · 석식 | slots += DINNER |
+    | 취침 · 자기 전 · 잠들기 전 | slots += BEDTIME |
+    | 필요시 · 필요할 때 · 통증 시 · 아플 때 · 열 날 때 · 증상 시 | slots = [PRN], is_prn = true (다른 시간대 무시) |
+    | 식사와 관계없이 · 식사무관 | meal_relation = ANY |
+    | 식사와 함께 · 식사 중 · 식중 | meal_relation = WITH |
+    | 식전 · 식사 전 | meal_relation = BEFORE |
+    | 식후 · 식사 후 · 식사 직후 | meal_relation = AFTER |
+    | "N분"(식전 · 식후와 같이 있을 때) | meal_offset_minutes = N (저장 칸은 없고 원문으로만 보관) |
+    | 공복 | 용법을 정하지 않고 needs_check += meal_relation (식전과 같은지 사람이 판단) |
+    - 규칙은 위에서부터 보고, 용법은 처음 맞는 하나만 씁니다. 맞는 말이 없으면 그 칸은 null입니다.
+    - **1일 횟수로 시간대를 짐작하지 않습니다.** "1일 3회"만 있으면 시간대는 비우고 needs_check += slots. 찾은 시간대 수가 `frequency_per_day`와 다를 때도 needs_check += slots.
+    - 문장이 null이면 시간대 · 용법 모두 null, needs_check += slots.
+    - OCR이 `needs_review: true`를 준 약은 투약량 · 투약일수 · 시간대(`dose_text`, `duration_days`, `slots`)를 needs_check에 넣습니다(표 숫자와 안내문이 서로 다름).
+    - 약 이름이 "…"로 잘렸으면 needs_check += name. `date_discrepancy_note`가 있으면 envelope.needs_check += dispensing_date.
+    - 주의사항(`precautions[]`)은 줄바꿈으로 이어 `caution` 기본값으로 주고, 그 안에 "실온보관" · "차광" 말이 있으면 `storage` 칩 기본값을 정합니다.
+    - 서버 로그에는 규칙이 몇 번 맞았는지(규칙 이름별 개수)만 남기고 문장은 남기지 않습니다. 규칙 묶음에는 `normalizer_version`을 붙여, 규칙을 고친 뒤에도 어떤 규칙으로 나눴는지 알 수 있게 합니다.
+    - 다른 방법(B): OCR 쪽이 문장 옆에 `timing_slots[]` · `meal_relation` · `meal_offset_minutes` · `as_needed`를 함께 내보내고 서버는 검사만 합니다. OCR 모델(프롬프트)이 문맥을 보고 더 잘 나눌 수 있지만, OCR 형식과 OCR 쪽 작업이 다시 바뀝니다. 지금은 OCR 형식을 그대로 두는 기본안(A)으로 적고, B로 가도 이 API의 응답 모양(`timing_parse`)은 바뀌지 않습니다.
+servers:
+  - url: https://api.itdam.example/v1
+    description: 🔸 도메인 미정
+security:
+  - bearer: []
+tags:
+  - name: auth
+    description: 01-01 로그인, 06-02 로그아웃·탈퇴
+  - name: me
+    description: 01-02 동의(동의 문서 포함), 01-03·06-02 기본 정보
+  - name: intake
+    description: 01-04 ~ 01-13 문진
+  - name: home
+    description: 02-01 홈
+  - name: doses
+    description: 02-01·02-03·04-01 복약 체크 · 진행도
+  - name: medications
+    description: 04-02 ~ 04-07 약 등록·먹는 약
+  - name: appointments
+    description: 03-01 ~ 03-10 진료
+  - name: health-card
+    description: 05-01 ~ 05-03, 03-06 건강 카드·QR
+  - name: public
+    description: 05-02 웹 레포트(인증 없음)
+  - name: notifications
+    description: 06-03 알림 설정, 06-04 알림
+
+paths:
+  # ───────────── auth ─────────────
+  /auth/{provider}/login:
+    post:
+      tags: [auth]
+      summary: 소셜 로그인 (01-01)
+      description: |
+        앱이 Google/카카오 SDK로 받은 토큰을 넘기면 서버가 검증하고 자체 토큰을 발급합니다.
+        처음 보는 계정이면 사용자를 만들고 `signup_step=CONSENT`. Google과 카카오 계정은 서로 잇지 않습니다.
+        - 이 `device_id`의 이전 세션은 폐기하고, 이 기기에 등록된 다른 계정의 푸시 토큰은 지웁니다(A4: 계정을 바꾼 뒤 다른 사람 알림이 오지 않게).
+        - 카카오는 받은 액세스 토큰으로 회원번호만 확인하고 토큰은 저장하지 않습니다.
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [google, kakao] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [provider_token, device_id]
+              properties:
+                provider_token:
+                  type: string
+                  description: Google은 ID 토큰, 카카오는 액세스 토큰
+                device_id: { $ref: '#/components/schemas/DeviceId' }
+      responses:
+        '200':
+          description: 로그인 성공
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokens' }
+              example:
+                access_token: eyJhbGciOi...
+                refresh_token: 9f2c...
+                expires_in: 3600
+                signup_step: PROFILE
+        '401':
+          description: '`SOCIAL_TOKEN_INVALID`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: 토큰 갱신
+      description: |
+        리프레시 토큰을 새것으로 바꿉니다(A2). 직전 토큰으로 30초 안에 다시 오면 같은 새 리프레시 토큰을 돌려줍니다(액세스 토큰은 새로 서명).
+        30초 뒤 직전 토큰이 오면 `REFRESH_TOKEN_REUSED`로 그 세션을 폐기합니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        '200':
+          description: 새 토큰 쌍(리프레시 토큰도 교체)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthTokens' }
+        '401':
+          description: '`REFRESH_TOKEN_INVALID` · `REFRESH_TOKEN_REUSED` → 다시 로그인'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: 로그아웃 (06-02)
+      description: |
+        이 기기(`device_id`)의 세션을 폐기하고 이 기기의 푸시 토큰을 지웁니다(A4). 다른 기기의 로그인은 유지됩니다.
+        액세스 토큰이 이미 만료됐어도 리프레시 토큰으로 처리할 수 있게 둘 중 하나만 있어도 됩니다.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id]
+              properties:
+                device_id: { $ref: '#/components/schemas/DeviceId' }
+                refresh_token: { type: string, description: 'Authorization 헤더가 없거나 만료됐을 때' }
+      responses:
+        '204': { description: '처리됨(이미 로그아웃된 기기여도 204)' }
+
+  # ───────────── me ─────────────
+  /me:
+    get:
+      tags: [me]
+      summary: 내 가입 단계·기본 정보 (06-02 진입, 앱 시작)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+              example:
+                signup_step: DONE
+                profile: { name: 홍길동, birth_date: '1958-03-02', sex: M, blood_abo: A, blood_rh: POS }
+    delete:
+      tags: [me]
+      summary: 회원탈퇴 (06-02)
+      description: |
+        🔸 모든 기록 즉시 삭제, 유효한 QR 링크 폐기, 모든 기기 세션 · 푸시 토큰 삭제. 보관 기간이 정해지면 바뀝니다.
+
+        **A5. 소셜 연결 끊기는 서버가 합니다. 앱은 카카오 SDK의 연결 끊기(`unlink`)를 부르지 않습니다.**
+        - 카카오: 서버가 서비스 앱 어드민 키로 `POST https://kapi.kakao.com/v1/user/unlink`
+          (`Authorization: KakaoAK {어드민 키}`, `target_id_type=user_id`, `target_id={카카오 회원번호}`)를 부릅니다.
+          실패하면 탈퇴는 그대로 끝내고 서버가 다시 시도합니다(DB `social_unlink_jobs`).
+        - Google: 서버가 Google 토큰을 보관하지 않으므로 서버가 할 일은 없습니다. 앱은 🔸 Google Sign-In SDK의 `signOut()`만 불러 기기 안 로그인 상태를 지웁니다.
+        - 앱은 204를 받으면 기기 안 토큰 · `device_id` 외 로컬 데이터를 지우고 로그인 화면으로 갑니다.
+      responses:
+        '204': { description: 탈퇴 완료(소셜 연결 끊기 성공 여부와 무관) }
+  /me/profile:
+    put:
+      tags: [me]
+      summary: 기본 정보 저장 (01-03 다음, 06-02 저장하기)
+      description: 가입 중이면 `signup_step`을 DONE으로 올립니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Profile' }
+            example: { name: 홍길동, birth_date: '1958-03-02', sex: M, blood_abo: A, blood_rh: POS }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '409':
+          description: '`SIGNUP_STEP_MISMATCH` 동의 전(signup_step=CONSENT)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /me/consents:
+    get:
+      tags: [me]
+      summary: 현재 동의 상태 (06-01 동의 내역)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Consent' }
+    post:
+      tags: [me]
+      summary: 동의 저장 (01-02 동의하고 시작하기, 05-03 동의하고 계속)
+      description: |
+        가입 동의는 AGE_OVER_14·TERMS·PRIVACY·HEALTH_DATA 네 개를 한 번에 보내야 하고, 저장되면 `signup_step=PROFILE`.
+        `doc_version`은 `GET /consent-docs`로 받은 버전 그대로 보냅니다(만 14세 확인은 문서 없이 `doc_version`=`n/a`).
+        의료진 열람 동의는 DOCTOR_VIEW 하나만 보냅니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [type, doc_version]
+                    properties:
+                      type: { $ref: '#/components/schemas/ConsentType' }
+                      doc_version: { type: string, examples: ['2026-12-01'] }
+      responses:
+        '200':
+          description: 저장된 동의
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Consent' }
+        '400':
+          description: '`REQUIRED_CONSENTS_MISSING` 가입 동의 네 개 중 빠진 것이 있음'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /consent-docs:
+    get:
+      tags: [me]
+      summary: 동의 문서 현재 버전과 본문 주소 (01-02 보기, 05-03, 06-01)
+      description: 앱에 문구를 박지 않고 이 API로 받은 제목 · 주소를 보여 줍니다. 로그인 전에도 부르므로 인증 없음.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ConsentDoc' }
+              example:
+                - { type: TERMS, version: '2026-12-01', title: 서비스 이용약관, required: true, url: 'https://itdam.example/terms/2026-12-01' }
+                - { type: PRIVACY, version: '2026-12-01', title: 개인정보 수집·이용, required: true, url: 'https://itdam.example/privacy/2026-12-01' }
+                - { type: HEALTH_DATA, version: '2026-12-01', title: 건강정보 수집·이용, required: true, url: 'https://itdam.example/health/2026-12-01' }
+                - { type: DOCTOR_VIEW, version: '2026-12-01', title: 의료진 열람 동의, required: false, url: 'https://itdam.example/doctor-view/2026-12-01' }
+  /me/consents/{type}:
+    delete:
+      tags: [me]
+      summary: 동의 철회 (05-03 동의 철회)
+      description: |
+        MVP에서는 DOCTOR_VIEW만 철회 가능합니다. 철회하면 유효한 QR 링크를 바로 폐기합니다.
+        🔸 가입 동의(HEALTH_DATA 등) 철회는 탈퇴와 같게 처리할지 결정 필요.
+      parameters:
+        - name: type
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/ConsentType' }
+      responses:
+        '204': { description: 철회됨 }
+        '400':
+          description: '`CONSENT_NOT_WITHDRAWABLE` MVP에서 철회할 수 없는 동의'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ───────────── intake ─────────────
+  /diseases:
+    get:
+      tags: [intake]
+      summary: 병명 칩 목록 (01-05)
+      responses:
+        '200':
+          description: 정렬 순서대로
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Disease' }
+              example:
+                - { code: HTN, name: 고혈압, measurement_type: BP }
+                - { code: DM, name: 당뇨병, measurement_type: GLUCOSE }
+                - { code: DYSLIPIDEMIA, name: 이상지질혈증, measurement_type: null }
+  /intake:
+    get:
+      tags: [intake]
+      summary: 문진 항목 4개 상태 (01-04, 01-13, 05-01 "건강 카드를 완성해 주세요")
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IntakeOverview' }
+              example:
+                items:
+                  - { item: DIAGNOSIS, status: ANSWERED }
+                  - { item: DRUG_REACTION, status: SKIPPED }
+                  - { item: SURGERY_ADMISSION, status: UNANSWERED }
+                  - { item: CURRENT_MEDS, status: UNANSWERED }
+                completed_count: 2
+                next_unanswered: SURGERY_ADMISSION
+  /intake/diagnoses:
+    get:
+      tags: [intake]
+      summary: 진단받은 병 답과 병별 기록 (01-05 수정, 01-06)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosesAnswer' }
+              example:
+                answer: 'YES'
+                items:
+                  - id: 11
+                    disease_code: HTN
+                    name: 고혈압
+                    period: { type: YEAR, year: 2022 }
+                    hospital_name: 예시의원
+                    hospital_unknown: false
+                    treatment_status: TREATING
+                    complete: true
+                  - id: 12
+                    disease_code: DM
+                    name: 당뇨병
+                    period: null
+                    hospital_name: null
+                    hospital_unknown: false
+                    treatment_status: null
+                    complete: false
+    put:
+      tags: [intake]
+      summary: 진단받은 병 저장 (01-05 다음으로·건너뛰기, 01-06 작성 내용 저장)
+      description: |
+        목록 전체를 보냅니다. `id`가 있으면 수정, 없으면 추가, 목록에 없는 기존 기록은 숨김(소프트 삭제).
+        - R3: `id` 없이 온 병이 기존 기록(숨긴 것 포함)과 같은 병이면 그 id를 되살려 씁니다.
+        - R5: 기존 항목에서 **보내지 않은 칸은 그대로**, `null`을 보낸 칸만 지웁니다. 01-05에서 병만 다시 보내도 시기 · 병원 · 치료 여부가 남습니다.
+        - "병원을 몰라요"(`hospital_unknown=true`)도 병원 칸을 채운 것으로 봅니다. 이때 `hospital_name`은 서버가 비웁니다.
+        - `complete`=시기 · 병원(또는 병원을 몰라요) · 치료 여부가 모두 있음.
+        - `answer`=NO면 모든 기록을 숨깁니다. `answer`=SKIPPED면 기록을 건드리지 않고, 이미 YES로 기록이 있으면 답도 바꾸지 않습니다(R4와 같은 규칙).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiagnosesAnswerInput' }
+            example:
+              answer: 'YES'
+              items:
+                - { id: 11, disease_code: HTN }
+                - { custom_name: 통풍 }
+      responses:
+        '200':
+          description: 저장 결과(GET과 같은 형식)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiagnosesAnswer' }
+  /intake/drug-reactions:
+    get:
+      tags: [intake]
+      summary: 약 반응 (01-07)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugReactionsAnswer' }
+              example:
+                answer: 'YES'
+                items: [ { id: 3, drug_name: CT 조영제, symptom: 어지러움 } ]
+    put:
+      tags: [intake]
+      summary: 약 반응 저장 (01-07 다음으로·건너뛰기)
+      description: |
+        목록 전체를 보내고 서버는 id 기준으로 차이만 반영합니다(R3 · R5). answer=YES인데 items가 비면 400 `VALIDATION_FAILED`.
+        SKIPPED는 기존 기록을 지우지 않습니다(R4).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DrugReactionsAnswer' }
+      responses:
+        '200':
+          description: 저장 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DrugReactionsAnswer' }
+  /intake/surgeries:
+    get:
+      tags: [intake]
+      summary: 수술 (01-08)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SurgeriesAnswer' }
+              example:
+                answer: 'YES'
+                items: [ { id: 5, name: 맹장 수술, period: { type: YEAR, year: 2024 } } ]
+    put:
+      tags: [intake]
+      summary: 수술 저장 (01-08 다음으로·건너뛰기)
+      description: |
+        **R4. 문진 3/4(수술 · 입원 · 의료기구) 건너뛰기 범위**
+        - 01-08 · 01-09 · 01-10은 화면마다 자기 답만 저장합니다. 한 화면의 건너뛰기가 **다른 화면의 기록을 지우거나 답을 바꾸지 않습니다.**
+        - 01-08에서 [건너뛰기]: 01-08 답이 SKIPPED가 되고, 01-09 · 01-10 중 **아직 답이 없는 화면만** SKIPPED로 채웁니다(앱은 01-04 문진 체크리스트로 갑니다). 이미 답한 화면은 그대로.
+        - 01-09 · 01-10에서 [건너뛰기]: 그 화면과 뒤쪽의 답 없는 화면만 SKIPPED.
+        - 어느 화면이든 SKIPPED는 그 화면의 기존 기록을 지우지 않습니다. 기록이 있는(YES) 화면에 SKIPPED가 오면 답도 바꾸지 않습니다.
+        - 항목 3 상태(`GET /intake`): 세 화면 중 답 없음이 하나라도 있으면 UNANSWERED, 셋 다 SKIPPED면 SKIPPED, 그 외 ANSWERED.
+        - 건강 카드 `history.state`: 기록이 하나라도 있으면 ENTERED, 셋 다 NO면 NONE, 그 외 NOT_ENTERED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SurgeriesAnswer' }
+      responses:
+        '200':
+          description: 저장 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SurgeriesAnswer' }
+  /intake/admissions:
+    get:
+      tags: [intake]
+      summary: 입원 (01-09)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdmissionsAnswer' }
+              example:
+                answer: 'YES'
+                items: [ { id: 8, reason: 폐렴, period: { type: YEAR, year: 2024 }, hospital_name: 예시병원 } ]
+    put:
+      tags: [intake]
+      summary: 입원 저장 (01-09)
+      description: R3 · R4 · R5 적용(`PUT /intake/surgeries` 설명 참고). SKIPPED면 01-10이 답 없을 때만 함께 SKIPPED.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdmissionsAnswer' }
+      responses:
+        '200':
+          description: 저장 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdmissionsAnswer' }
+  /intake/implants:
+    get:
+      tags: [intake]
+      summary: 몸 안의 의료기구 (01-10)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImplantsAnswer' }
+              example:
+                answer: 'YES'
+                items: [ { id: 2, device_type: 스텐트, period: { type: Y5_TO_10 }, note: 다리 스텐트 } ]
+    put:
+      tags: [intake]
+      summary: 의료기구 저장 (01-10)
+      description: R3 · R4 · R5 적용(`PUT /intake/surgeries` 설명 참고).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImplantsAnswer' }
+      responses:
+        '200':
+          description: 저장 결과
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImplantsAnswer' }
+  /intake/current-meds:
+    get:
+      tags: [intake]
+      summary: 지금 먹는 약 답과 등록된 묶음 (01-12)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [answer, bundles]
+                properties:
+                  answer:
+                    oneOf:
+                      - $ref: '#/components/schemas/IntakeAnswerValue'
+                      - type: 'null'
+                    description: null = 미응답(다른 문진 조회와 같음)
+                  bundles:
+                    type: array
+                    items: { $ref: '#/components/schemas/Bundle' }
+    put:
+      tags: [intake]
+      summary: 지금 먹는 약 답 저장 (01-12 다음으로·건너뛰기)
+      description: |
+        묶음 등록은 `/med-bundles`로 합니다. 어디서든 묶음을 등록하면 이 답이 YES가 아닐 때(미응답 · SKIPPED · NO · DONT_KNOW) 서버가 YES로 바꿉니다(04-04 등록이 문진 4번을 채움).
+        01-12(최종): 등록된 묶음이 있는데 NO · DONT_KNOW로 바꾸면 앱이 "등록한 약을 삭제할까요?" 팝업을 띄웁니다.
+        - [삭제]를 누르면 `delete_registered_bundles: true`로 보냅니다. 서버는 등록된 묶음을 모두 지우고(R3처럼 오늘부터 안 보임, 지난 체크 기록은 남김) 답을 바꿉니다. 한 트랜잭션입니다.
+        - 묶음이 있는데 이 값 없이(또는 false로) NO · DONT_KNOW를 보내면 409 `BUNDLES_EXIST`, 아무것도 바꾸지 않습니다.
+        - YES · SKIPPED는 묶음과 상관없이 저장합니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { $ref: '#/components/schemas/IntakeAnswerValue' }
+                delete_registered_bundles: { type: boolean, default: false, description: '01-12 삭제 확인 팝업에서 [삭제]를 눌렀을 때 true' }
+            examples:
+              yes:
+                value: { answer: 'YES' }
+              noWithDelete:
+                summary: 등록된 묶음을 지우고 없어요로 바꿈
+                value: { answer: 'NO', delete_registered_bundles: true }
+      responses:
+        '204': { description: 저장됨 }
+        '409':
+          description: '`BUNDLES_EXIST` 등록된 묶음이 있음. 앱은 삭제 확인 팝업을 띄움. `details.bundle_count`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ───────────── home ─────────────
+  /home:
+    get:
+      tags: [home]
+      summary: 홈 한 번에 조회 (02-01)
+      description: |
+        진료 카드(다가오는 진료, 날짜와 무관), 보이는 주(월~일)의 날짜별 복용 진행도 · 진료 있는 날, 그 날짜의 복약 구역을 한 번에 줍니다.
+        - 주를 넘길 때는 `GET /doses/progress?from=&to=`, 날짜만 바꿀 때는 `GET /doses?date=`를 씁니다.
+        - 제목("다음 진료까지 n일 남았어요" / "오늘 진료가 있어요" / "예정된 진료가 없어요")은 `appointment_cards[0].days_left`로 앱이 고릅니다.
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, week, appointment_cards, doses]
+                properties:
+                  date: { type: string, format: date }
+                  week:
+                    type: array
+                    description: 그 날짜가 속한 주(월~일) 7일의 진행도. `GET /doses/progress`와 같은 형식
+                    items: { $ref: '#/components/schemas/DayProgress' }
+                  appointment_cards:
+                    type: array
+                    description: 다가오는 진료, 가까운 순. 비면 "예정된 진료가 없어요"
+                    items: { $ref: '#/components/schemas/AppointmentCard' }
+                  doses: { $ref: '#/components/schemas/DayDoses' }
+              example:
+                date: '2026-11-20'
+                week:
+                  - { date: '2026-11-17', due_count: 4, checked_count: 4, has_appointment: false, is_future: false }
+                  - { date: '2026-11-18', due_count: 4, checked_count: 2, has_appointment: false, is_future: false }
+                  - { date: '2026-11-19', due_count: 4, checked_count: 0, has_appointment: false, is_future: false }
+                  - { date: '2026-11-20', due_count: 4, checked_count: 1, has_appointment: false, is_future: false }
+                  - { date: '2026-11-21', due_count: 4, checked_count: 0, has_appointment: false, is_future: true }
+                  - { date: '2026-11-22', due_count: 2, checked_count: 0, has_appointment: true, is_future: true }
+                  - { date: '2026-11-23', due_count: 2, checked_count: 0, has_appointment: false, is_future: true }
+                appointment_cards:
+                  - id: 31
+                    kind: VISIT
+                    hospital_text: 예시내과
+                    appt_date: '2026-11-22'
+                    appt_time: '14:00'
+                    days_left: 2
+                    state: MEMO_WRITTEN
+                doses:
+                  date: '2026-11-20'
+                  editable: true
+                  progress: { date: '2026-11-20', due_count: 4, checked_count: 1, has_appointment: false, is_future: false }
+                  slots:
+                    - slot: MORNING
+                      checked: false
+                      bundles:
+                        - bundle_id: 7
+                          name: 고혈압약
+                          meal_relations: [AFTER]
+                          checked: false
+                          has_prn: true
+                          medications:
+                            - { medication_id: 70, name: 에페라SR정, dose_text: 1정, is_prn: false, checked: true }
+                            - { medication_id: 71, name: 넥스온정, dose_text: 1정, is_prn: false, checked: false }
+                            - { medication_id: 72, name: 예시해열정, dose_text: 1정, is_prn: true, checked: false }
+                  prn_only_bundles: []
+                  has_any_medication: true
+
+  # ───────────── doses ─────────────
+  /doses:
+    get:
+      tags: [doses]
+      summary: 그 날짜의 약 묶음과 복약 체크 (02-01 날짜 변경, 04-01)
+      parameters:
+        - $ref: '#/components/parameters/DateQuery'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DayDoses' }
+  /doses/checks:
+    put:
+      tags: [doses]
+      summary: 복약 체크 저장·취소 (02-01 ⑥⑦⑧, 02-03, 04-01)
+      description: |
+        시간대 동그라미·묶음 동그라미·약별 체크 상자를 모두 이 API 하나로 처리합니다.
+        "체크됨 상태로 만든다 / 해제 상태로 만든다"는 설정형이라 같은 요청을 여러 번 보내도 결과가 같습니다(멱등).
+        - scope=SLOT: 그 시간대의 매일 먹는 약 전체
+        - scope=BUNDLE: 그 시간대의 그 묶음 약 전체
+        - scope=MEDICATION: 약 하나
+        - `prn_medication_ids`(M4): 02-03 팝업에서 묶음마다 [먹었어요]라고 답한 필요할 때 먹는 약의 id 목록. 묶음마다 답이 달라도 한 요청에 담습니다.
+          - checked=true면 목록의 약을 그 날짜에 체크(slot=PRN으로 저장), checked=false면 목록의 약 체크를 해제. 목록에 없는 PRN 약은 건드리지 않습니다.
+          - 목록의 약은 범위(scope) 안 묶음의 PRN 약이어야 합니다. 아니면 400 `VALIDATION_FAILED`.
+        - 팝업을 띄울지는 앱이 판단합니다(DayDoses의 `has_prn`). 서버는 팝업 여부를 모릅니다.
+        - "오늘"은 KST(R1). 오늘 이후 날짜는 409 `FUTURE_DATE`. 🔸 지난 날짜 수정은 허용.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DoseCheckInput' }
+            examples:
+              slot-with-prn:
+                summary: 아침 동그라미 → 팝업 [먹었어요]
+                value: { date: '2026-11-20', slot: MORNING, scope: SLOT, checked: true, prn_medication_ids: [72, 85] }
+              one-medication:
+                summary: 약 하나 체크 해제
+                value: { date: '2026-11-20', slot: MORNING, scope: MEDICATION, medication_id: 71, checked: false }
+      responses:
+        '200':
+          description: 반영 후 그 날짜 전체 상태(동그라미 표시를 다시 그리는 데 씀)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DayDoses' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`FUTURE_DATE` 앞으로의 날짜 · `MEDICATION_NOT_DUE` 그 날짜에 먹지 않는 약'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /doses/progress:
+    get:
+      tags: [doses]
+      summary: 기간의 날짜별 복용 진행도와 진료 있는 날 (02-01 주 넘기기, 04-01 주 · 달 보기)
+      description: |
+        M1. 04-03 시트가 없어지고 04-01에 달력이 들어오면서 `/doses/calendar`(달 단위 · 오늘까지)를 이것으로 바꿨습니다.
+        앞으로의 날짜도 줍니다(점선 고리, 앞으로의 진료 표시).
+
+        **R2. 진행도 세는 단위**
+        - 한 칸 = 약 하나 × 시간대 하나. 아침 · 저녁에 먹는 약 A는 2, 아침에 먹는 약 B는 1 → 그날 `due_count`=3.
+        - 필요할 때 먹는 약(PRN)은 세지 않습니다.
+        - `checked_count` = 그 날짜에 먹는 칸 중 체크된 칸 수. 먹지 않는 칸의 체크(일정이 바뀌기 전 체크 등)는 세지 않으므로 `checked_count` ≤ `due_count`.
+        - 지난 날짜는 그날 적용되던 일정으로 셉니다(R3). 앞으로의 날짜는 지금 일정 기준이고 `checked_count`=0.
+        - `due_count`=0이면 앱은 고리를 그리지 않습니다. 진행률 숫자나 판단 문구는 주지 않습니다(판단 금지).
+        - 앱이 체크하면 `PUT /doses/checks` 응답(DayDoses)의 `progress`로 그 날짜 고리를 바로 고칩니다.
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: from 포함 최대 🔸 42일(6주 달력)
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: from~to 모든 날짜, 날짜 순
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [days]
+                properties:
+                  days:
+                    type: array
+                    items: { $ref: '#/components/schemas/DayProgress' }
+              example:
+                days:
+                  - { date: '2026-11-20', due_count: 4, checked_count: 1, has_appointment: false, is_future: false }
+                  - { date: '2026-11-21', due_count: 4, checked_count: 0, has_appointment: false, is_future: true }
+                  - { date: '2026-11-22', due_count: 2, checked_count: 0, has_appointment: true, is_future: true }
+
+  # ───────────── medications ─────────────
+  /ocr-jobs:
+    post:
+      tags: [medications]
+      summary: 약봉투 사진 글자 읽기 요청 (04-04)
+      description: |
+        서버에서 OCR을 돌립니다(공통 규칙 "OCR"). 항상 202(PENDING)로 바로 답하고, 앱은 `GET /ocr-jobs/{id}`로 결과를 확인합니다.
+        - 폴링: 🔸 응답의 `poll_after_ms`(기본 1000ms) 간격으로, 최대 🔸 30초까지. 30초가 지나면 앱은 실패 화면([다시 찍기])을 보여 주고 `DELETE /ocr-jobs/{id}`를 부릅니다.
+        - 서버도 🔸 60초 안에 못 끝내면 FAILED(`TIMEOUT`)로 바꿉니다.
+        - 사진은 🔸 등록되면 즉시, 다시 찍기 · 취소(DELETE)면 즉시, 아니면 24시간 뒤 삭제합니다.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, contentMediaType: image/jpeg, description: 'JPEG/PNG/HEIC, 🔸 최대 10MB' }
+                captured_on: { type: string, format: date, description: '촬영한 날(앱 기기 날짜). 없으면 서버가 받은 날(KST). 조제일을 못 읽었을 때 먹기 시작한 날 기본값(04-05)' }
+      responses:
+        '202':
+          description: 접수됨(PENDING)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OcrJob' }
+              example: { id: 90, status: PENDING, poll_after_ms: 1000 }
+        '413':
+          description: '`IMAGE_TOO_LARGE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '415':
+          description: '`UNSUPPORTED_IMAGE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /ocr-jobs/{id}:
+    get:
+      tags: [medications]
+      summary: 글자 읽기 결과 (04-04 폴링, 04-05 화면에 들어올 때)
+      description: |
+        DONE이면 OCR 결과(10/24 형식)를 앱 화면 칸으로 바꾼 값을 줍니다. 복용 시점 문장은 공통 규칙 "복용 시점 문장 → 시간대 · 용법"대로 나눕니다. 칸 대응은 `OcrMedication` 설명 참고.
+        `draft`는 04-05 확인 화면 기본값입니다. 앱은 사용자가 확인 · 수정한 값만 `POST /med-bundles`로 보냅니다.
+        `start_date_default`는 04-05 "먹기 시작한 날" 기본값입니다(조제일, 못 읽었으면 촬영한 날).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OcrJob' }
+              example:
+                id: 90
+                status: DONE
+                image_url: https://cdn.itdam.example/ocr/90?sig=...
+                normalizer_version: timing-1
+                captured_on: '2026-11-20'
+                start_date_default: '2026-11-20'
+                envelope:
+                  dispensing_date: '2026-11-20'
+                  hospital_name: 예시내과의원
+                  pharmacy_name: 예시약국
+                  date_discrepancy_note: null
+                  needs_check: []
+                medications:
+                  - index: 0
+                    name: 가바민정
+                    ingredient_name: 예시성분
+                    strength: 100mg
+                    dose_per_time: 1
+                    dose_unit: 정
+                    frequency_per_day: 2
+                    duration_days: 7
+                    timing_raw: 아침/저녁 식후 30분
+                    timing_parse: { slots: [MORNING, DINNER], meal_relation: AFTER, meal_offset_minutes: 30, is_prn: false }
+                    precautions: [졸음이 올 수 있어요., 실온보관]
+                    dose_columns_raw: { 투약량: '1', 횟수: '2', 일수: '7' }
+                    ocr_needs_review: false
+                    needs_check: []
+                    duplicate_candidates: []
+                    draft: { name: 가바민정, dose_text: 1정, duration_days: 7, continuous: false, slots: [MORNING, DINNER], meal_relation: AFTER, storage: ROOM_TEMP, caution: "졸음이 올 수 있어요.\n실온보관" }
+                  - index: 1
+                    name: 예시메트서방정5/100…
+                    ingredient_name: 예시성분A / 메트포르민염산염
+                    strength: 5mg / 1000mg
+                    dose_per_time: 1
+                    dose_unit: 정
+                    frequency_per_day: null
+                    duration_days: null
+                    timing_raw: 저녁식사와 함께
+                    timing_parse: { slots: [DINNER], meal_relation: WITH, meal_offset_minutes: null, is_prn: false }
+                    precautions: [쪼개지 마세요., 씹지 마세요.]
+                    dose_columns_raw: { 투약량: '1', 횟수: '6', 일수: '3' }
+                    ocr_needs_review: true
+                    needs_check: [name, dose_text, duration_days, slots]
+                    duplicate_candidates: [ { medication_id: 71, bundle_id: 7, bundle_name: 당뇨약, name: 예시메트서방정 } ]
+                    draft: { name: null, dose_text: null, duration_days: null, continuous: false, slots: [], meal_relation: WITH, storage: null, caution: "쪼개지 마세요.\n씹지 마세요." }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`OCR_JOB_EXPIRED` 이미 지워진 결과'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [medications]
+      summary: 읽기 취소 · 사진 삭제 (04-04 다시 찍기, 04-05 나가기)
+      description: 사진과 OCR 결과를 바로 지웁니다. 읽는 중이면 작업도 멈춥니다. 이미 지워졌어도 204(멱등).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204': { description: 삭제됨 }
+  /drug-search:
+    get:
+      tags: [medications]
+      summary: 약 이름 검색 후보 (04-06 약 이름 칸)
+      description: |
+        식품의약품안전처 '의약품 낱알식별 정보' 공개 API(공공데이터포털)를 서버가 대신 불러 후보를 줍니다. 앱에 공개 API 키를 넣지 않기 위해서입니다.
+        - 후보에는 약 이름과 약 이미지만 줍니다(04-06 · 04-02 "그 밖의 값(분류 · 효능 등)은 화면에 넣지 않음").
+        - 고르면 `MedicationInput.mfds_item_seq`로 보내고, 서버가 이름 옆 이미지(`image_url`)를 저장합니다. 고르지 않고 적은 그대로 저장해도 됩니다(후보에 없는 약도 등록).
+        - 🔸 공개 API의 요청 · 응답 칸 이름(품목일련번호 · 품목명 · 큰 이미지 주소)은 개발 전에 공공데이터포털 명세로 확인 필요. 서버가 잠시 캐시(🔸 24시간)합니다.
+        - 이미지 주소는 항상 https로 줍니다. Android는 http 주소를 기본으로 막기 때문입니다. 식약처 응답의 이미지 주소가 https면 그대로 쓰고, http면 서버가 이미지를 받아 잇담 저장소에 두고 https 주소(🔸 `https://cdn.itdam.example/drug-img/{mfds_item_seq}`)로 바꿔 줍니다. 🔸 식약처 응답이 실제로 http인지는 공공데이터포털 응답으로 확인 필요.
+        - 공개 API 장애면 503 `SERVICE_UNAVAILABLE`. 앱은 후보 없이 적은 그대로 저장하게 둡니다.
+        - 검색어는 로그에 남기지 않습니다.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 50 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DrugCandidate' }
+              example:
+                - { mfds_item_seq: '200000000', name: 가바민정, image_url: https://nedrug.example/img/200000000 }
+                - { mfds_item_seq: '200000001', name: 가바민정100밀리그램, image_url: null }
+        '503':
+          description: '`SERVICE_UNAVAILABLE` 공개 API 장애'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /med-bundles:
+    get:
+      tags: [medications]
+      summary: 먹는 약 목록 (04-02)
+      description: |
+        04-02(최종): 끝나는 날이 지난 약도 목록에 "끝난 약"으로 남습니다. 약마다 `ended`(끝나는 날 < 오늘 KST)를 주고, 앱은 `ended` 약을 목록 맨 아래에 모읍니다.
+        홈 · 복약 기록의 오늘 약에서는 끝나는 날 다음 날부터 빠집니다(지난 날짜 기록은 유지). 약 줄 왼쪽 이미지는 `image_url`(없으면 기본 알약 아이콘).
+      parameters:
+        - name: include_ended
+          in: query
+          schema: { type: boolean, default: true }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Bundle' }
+              example:
+                - id: 7
+                  name: 감기약
+                  start_date: '2026-11-20'
+                  notify: true
+                  source: PHOTO
+                  medication_count: 2
+                  medications:
+                    - { id: 70, name: 가스티인씨알정, dose_text: 1정, daily_times: 3, duration_days: 7, continuous: false, end_date: '2026-11-26', ended: false, slots: [MORNING, LUNCH, DINNER], meal_relation: BEFORE, storage: null, caution: null, is_prn: false, image_url: https://nedrug.example/img/200000002 }
+                    - { id: 72, name: 예시진통정, dose_text: 1정, daily_times: null, duration_days: null, continuous: true, end_date: null, ended: false, slots: [PRN], meal_relation: null, storage: ROOM_TEMP, caution: null, is_prn: true, image_url: null }
+    post:
+      tags: [medications]
+      summary: 약 묶음 등록 (04-05 저장하기)
+      description: |
+        04-06 시트에서 고친 내용은 서버에 보내지 않고 앱이 들고 있다가 여기서 한 번에 보냅니다(04-06 "등록 중이면 서버 호출 없이 확인 화면에 반영").
+        - PRN만 있는 묶음이면 notify는 false로 저장됩니다.
+        - `daily_times`는 서버가 시간대 수(PRN 제외)로 계산합니다. 04-06에 횟수 칸이 없어서 앱은 보내지 않습니다.
+        - source=PHOTO면 OCR이 DONE이어야 합니다(아니면 409 `OCR_NOT_READY`). 등록과 같은 트랜잭션에서 사진 · OCR 결과를 지웁니다.
+        - 약마다 `ocr_index`를 넣으면 그 OCR 칸의 원문(복용 시점 문장 → `instruction_raw`, 성분 · 함량, 표 숫자 원문 `dose_columns_raw`)을 약에 함께 보관합니다. 앱이 보낸 값이 이깁니다.
+        - [필요할 때](PRN)인 약은 서버가 `continuous=true`, `duration_days=null`로 저장합니다(04-06 "끝나는 날을 두지 않고 지울 때까지 남음").
+        - `start_date` 기본값은 OCR의 `start_date_default`(조제일 → 촬영한 날), 직접 입력이면 오늘입니다(04-05). 앱이 바꾼 값을 그대로 저장합니다.
+        - 같은 이름의 약이 이미 있어도 막지 않습니다. 앱은 OCR 결과의 `duplicate_candidates`로 "이미 등록된 약이 있어요"를 보여 줍니다(PRD AC9).
+        - 문진 4번(지금 먹는 약) 답이 YES가 아니면(미응답 · SKIPPED · NO · DONT_KNOW) YES로 바꿉니다. 약을 등록했으면 "지금 먹는 약이 있다"로 봅니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BundleInput' }
+            example:
+              name: 감기약
+              start_date: '2026-11-20'
+              notify: true
+              source: PHOTO
+              ocr_job_id: 90
+              medications:
+                - { ocr_index: 0, name: 가바민정, dose_text: 1정, duration_days: 7, continuous: false, slots: [MORNING, LUNCH, DINNER], meal_relation: AFTER, caution: 졸음이 올 수 있음 }
+      responses:
+        '201':
+          description: 등록됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bundle' }
+        '409':
+          description: '`OCR_NOT_READY` · `OCR_JOB_EXPIRED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /med-bundles/{id}:
+    get:
+      tags: [medications]
+      summary: 묶음 하나 (04-05 수정으로 들어올 때)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bundle' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [medications]
+      summary: 묶음 전체 수정 (01-12 약 내용 수정 → 04-05 저장하기)
+      description: |
+        M5. 등록 때와 달리 `source` · `ocr_job_id`를 받지 않습니다(사진은 이미 지워졌으므로). 등록 방법은 바뀌지 않습니다.
+        medications 목록 전체를 보내고 서버는 id 기준으로 차이만 반영합니다(R3).
+        - `id`가 있으면 그 약을 수정(id 유지), 없으면 추가, 목록에서 빠진 약은 오늘부터 안 보임(지난 날짜 체크는 남음).
+        - 먹는 일정이 바뀐 약은 오늘부터 새 일정, 어제까지는 예전 일정으로 진행도를 셉니다.
+        - 기존 약(`id` 있음)의 생략한 칸은 `PUT /medications/{id}`와 같습니다(R5: 보내지 않은 칸은 그대로, `null`만 지움). 앱은 칸을 항상 모두 보냅니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BundleUpdateInput' }
+      responses:
+        '200':
+          description: 수정됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bundle' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [medications]
+      summary: 묶음 삭제 (01-12 삭제하기)
+      description: 소프트 삭제. **오늘부터** 홈 · 복약 기록 · 건강 카드 · 알림에서 사라지고, 어제까지의 날짜에는 그대로 나오며 체크 기록도 남습니다(R3).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204': { description: 삭제됨 }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /medications/{id}:
+    put:
+      tags: [medications]
+      summary: 약 하나 수정 (04-02 수정하기 → 04-06 약 수정하기)
+      description: |
+        id는 그대로이고, 먹는 일정이 바뀌면 오늘부터 적용합니다(R3).
+        - 생략한 칸은 R5와 같습니다. 보내지 않은 칸(`meal_relation` · `caution` · `storage` · `mfds_item_seq` · OCR 원문 칸)은 그대로 두고, `null`을 보낸 칸만 지웁니다.
+        - 앱은 화면에 있는 칸을 항상 모두 보냅니다(지운 칸은 `null`). 그러면 위 규칙과 상관없이 결과가 같습니다.
+        - `mfds_item_seq`를 `null`로 보내면 `image_url`도 지웁니다. 바뀐 값을 보내면 그 후보의 이미지로 바꿉니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MedicationInput' }
+      responses:
+        '200':
+          description: 수정됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Medication' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  # ───────────── appointments ─────────────
+  /appointments:
+    get:
+      tags: [appointments]
+      summary: 진료 목록 (03-01, 03-03 오늘 진료, 03-04 오늘과 다가오는 진료)
+      parameters:
+        - name: scope
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [upcoming, past, today]
+          description: |
+            오늘은 KST(R1).
+            - upcoming: appt_date > 오늘, 또는 appt_date = 오늘이고 요약 없음. 가까운 날짜 · 시각 순(시각 없는 진료는 그날 맨 뒤)
+            - past: appt_date < 오늘, 또는 요약 있음. 최근 순
+            - today: appt_date = 오늘 전부. 요약까지 저장한 진료도 들어갑니다(`has_summary`=true). 시각 순
+            - `HealthCard.today_appointment_exists`는 요약이 없는 오늘 진료가 있을 때만 true입니다(🔸). 앱이 03-03에서 요약 저장한 진료를 빼려면 `has_summary`로 거릅니다.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AppointmentCard' }
+              example:
+                - { id: 28, kind: VISIT, hospital_text: 예시내과, appt_date: '2026-10-25', appt_time: null, days_left: -26, state: SUMMARIZED, has_summary: true }
+    post:
+      tags: [appointments]
+      summary: 진료 일정 저장 (03-02 일정 저장)
+      description: |
+        오늘(KST)보다 과거 날짜는 400 `PAST_DATE`.
+        "어떤 병으로 가나요?"(선택)는 03-02 최종에서 고정 선택지 고혈압 / 당뇨병 / 그 밖의 진료입니다 → `disease_choice` = HTN / DM / OTHER, 안 고르면 null.
+        - HTN → 수치 칸 혈압(BP), DM → 혈당(GLUCOSE), OTHER · null → 수치 칸 없음. 서버가 `measurement_type`을 정합니다.
+        - A6. OTHER일 때만 `custom_disease_name`에 직접 적은 병명을 넣을 수 있습니다(비워도 됨). 다른 값과 함께 보내면 400 `VALIDATION_FAILED`.
+        - 이 병명은 그 진료에만 저장되고 문진 진단 목록에 추가되지 않으며, 카드 · 알림에 나오지 않습니다.
+        - 🔸 03-02 설명에 "'01-05 진단받은 병'에서 고른 병 가운데 고름" 문구가 함께 남아 있습니다. 선택지가 세 개로 고정됐으므로 서버는 문진 답과 상관없이 세 값을 모두 받습니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointmentInput' }
+            examples:
+              diagnosis:
+                value: { kind: VISIT, hospital_text: 예시내과, appt_date: '2026-11-22', appt_time: '14:00', disease_choice: HTN, prep_note: null }
+              other:
+                summary: 그 밖의 진료 + 병명 직접 입력
+                value: { kind: VISIT, hospital_text: 예시피부과, appt_date: '2026-11-25', appt_time: null, disease_choice: OTHER, custom_disease_name: 대상포진, prep_note: null }
+      responses:
+        '201':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '400':
+          description: '`PAST_DATE` 과거 날짜 · `VALIDATION_FAILED` disease_choice가 OTHER가 아닌데 custom_disease_name을 보냄'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /appointments/{id}:
+    get:
+      tags: [appointments]
+      summary: 진료 하나 (03-02 수정 상태, 03-05, 03-09 화면에 들어올 때)
+      description: 일정 · 커닝페이퍼(질문·메모) · 수치 · 요약을 한 번에 줍니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+              example:
+                id: 31
+                kind: VISIT
+                hospital_text: 예시내과
+                appt_date: '2026-11-22'
+                appt_time: '14:00'
+                days_left: 0
+                disease_choice: HTN
+                custom_disease_name: null
+                measurement_type: BP
+                prep_note: null
+                state: STARTED
+                started_at: '2026-11-22T13:40:00+09:00'
+                memo: { questions: "여기 아픈데 괜찮은 건가요?\n혈압약은 계속 먹나요?", memo: 약 먹고 머리 아팠음 }
+                vitals:
+                  bp: { systolic: 128, diastolic: 78, measured_at: '2026-11-22T13:50:00+09:00' }
+                  glucose: null
+                summary: null
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [appointments]
+      summary: 진료 일정 수정 (03-02 수정 상태 일정 저장)
+      description: |
+        날짜를 뒤로 옮기면 started_at을 지워 진료 전 상태로 돌립니다.
+        병을 바꾸면 수치 칸 종류(`measurement_type`)도 다시 정합니다. 🔸 이미 저장한 다른 종류의 수치는 지우지 않고 숨겨 두며, 다시 그 종류로 바꾸면 보입니다.
+        OTHER가 아닌 값으로 바꾸면 `custom_disease_name`은 서버가 비웁니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AppointmentInput' }
+      responses:
+        '200':
+          description: 수정됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [appointments]
+      summary: 일정 삭제 (03-02 일정 삭제) · 진료 기록 삭제 (03-09)
+      description: |
+        질문·메모·수치·요약 함께 삭제. 이 진료의 요약으로 만든 다음 진료 일정은 지우지 않습니다(연결만 끊김).
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '204': { description: 삭제됨 }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /appointments/{id}/start:
+    post:
+      tags: [appointments]
+      summary: 진료 시작 기록 (02-01 진료 시작, 03-03 맞아요, 03-04 진료 줄)
+      description: 이미 시작했으면 그대로 200(멱등). 오늘(KST) 진료가 아니면 409 `NOT_TODAY_APPOINTMENT`.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Appointment' }
+        '409':
+          description: '`NOT_TODAY_APPOINTMENT`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /appointments/{id}/memo:
+    put:
+      tags: [appointments]
+      summary: 질문·메모 저장 (03-05 수정 마침·저장하기)
+      description: R5. 보내지 않은 칸은 그대로, `null`이나 빈 문자열을 보낸 칸만 지웁니다. 질문만 고쳐 보내도 메모는 남습니다. 둘 다 비면 메모 행을 지워 상태가 BEFORE_MEMO로 돌아갑니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Memo' }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Memo' }
+  /appointments/{id}/vitals/bp:
+    put:
+      tags: [appointments]
+      summary: 혈압 저장 (03-07)
+      description: 그 진료의 measurement_type이 BP가 아니면 409 `MEASUREMENT_TYPE_MISMATCH`.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BloodPressure' }
+            example: { systolic: 128, diastolic: 78, measured_at: '2026-11-22T13:50:00+09:00' }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BloodPressure' }
+        '409':
+          description: '`MEASUREMENT_TYPE_MISMATCH`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /appointments/{id}/vitals/glucose:
+    put:
+      tags: [appointments]
+      summary: 혈당 저장 (03-08)
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Glucose' }
+            example: { glucose: 110, context: FASTING }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Glucose' }
+        '409':
+          description: '`MEASUREMENT_TYPE_MISMATCH`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /appointments/{id}/summary:
+    put:
+      tags: [appointments]
+      summary: 진료 요약 저장 + 다음 진료 일정 만들기 (03-09 저장)
+      description: |
+        M3. 요약과 다음 진료 일정을 **한 트랜잭션**에서 저장합니다. 하나라도 실패하면 둘 다 저장되지 않습니다.
+        - `next_appt_known`=KNOWN이고 `next_appt_date`가 있으면 다음 진료를 만듭니다.
+          병원 · 병(`disease_choice` · `custom_disease_name` · 수치 칸)은 이 진료에서 복사하고, 🔸 종류는 VISIT, `todo_note`(검사 · 준비사항)는 새 진료의 "준비할 것"(`prep_note`)이 됩니다.
+        - 다시 저장해도 일정을 또 만들지 않습니다. 이미 연결된 다음 진료가 있으면 그 진료의 날짜 · 시각 · 준비할 것을 고칩니다(🔸 그 진료가 이미 시작됐으면 고치지 않음).
+        - 연결된 다음 진료를 사용자가 지운 뒤 다시 저장하면 새로 만듭니다.
+        - 날짜가 없거나 UNKNOWN이면 일정을 만들지 않습니다. 🔸 KNOWN → UNKNOWN으로 바꿔 저장해도 이미 만든 일정은 지우지 않습니다(일정 화면에서 지움).
+        - `next_appt_date`가 오늘(KST)보다 과거면 400 `PAST_DATE`.
+        - 요약은 진료 시작을 누르지 않았어도, 진료 날짜가 오늘이거나 지났으면 저장할 수 있습니다. 앞으로의 진료는 409 `FUTURE_APPOINTMENT`.
+        - 🔸 저장한 요약은 덮어쓰기 허용.
+        - 응답의 `next_appt_date` · `next_appt_time`은 연결된 다음 진료가 있으면 그 진료의 **지금 값**입니다(일정 화면에서 날짜를 고쳤으면 고친 값). 연결된 진료가 없으면(UNKNOWN, 날짜 없음, 사용자가 지움) 요약에 저장한 값입니다. 03-09를 다시 열 때 이 값으로 채우면 됩니다. 진료 상세의 `summary`도 같습니다.
+      parameters:
+        - $ref: '#/components/parameters/IdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VisitSummaryInput' }
+            example:
+              heard_explanation: 혈압약 용량 그대로, 3개월 뒤 피검사
+              med_change: SAME
+              next_appt_known: KNOWN
+              next_appt_date: '2027-02-22'
+              next_appt_time: '10:30'
+              todo_note: 공복으로 오기
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VisitSummary' }
+              example:
+                heard_explanation: 혈압약 용량 그대로, 3개월 뒤 피검사
+                med_change: SAME
+                next_appt_known: KNOWN
+                next_appt_date: '2027-02-22'
+                next_appt_time: '10:30'
+                todo_note: 공복으로 오기
+                next_appointment: { id: 40, appt_date: '2027-02-22', appt_time: '10:30' }
+                saved_at: '2026-11-22T15:10:00+09:00'
+        '400':
+          description: '`PAST_DATE`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: '`FUTURE_APPOINTMENT`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ───────────── health card ─────────────
+  /health-card:
+    get:
+      tags: [health-card]
+      summary: 건강 카드 (05-01)
+      description: |
+        열람 링크는 따로 `POST /share-links`로 받습니다(화면에 들어올 때 앱이 이어서 호출).
+        약 반응은 약 이름만 줍니다(증상은 05-02 웹 레포트에만). 이름 없는 기록은 개수(`unnamed_count`)로 "이름 모르는 약 n"을 그립니다.
+        약과 약 반응을 서로 대조하지 않습니다(판단 금지). 화면 순서(약 반응을 먹는 약 아래)는 앱이 정합니다.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HealthCard' }
+              example:
+                profile: { name: 홍길동, birth_date: '1958-03-02', sex: M, blood_abo: A, blood_rh: POS }
+                diagnoses: { state: ENTERED, items: [ { name: 고혈압, period: { type: YEAR, year: 2022 }, hospital_name: 예시의원 }, { name: 당뇨병, period: null, hospital_name: null } ] }
+                drug_reactions: { state: ENTERED, drug_names: [CT 조영제], unnamed_count: 1 }
+                history: { state: ENTERED, surgeries: [], admissions: [], implants: [ { device_type: 스텐트, period: { type: YEAR, year: 2021 }, note: null } ] }
+                medications: { state: ENTERED, items: [ { name: 가스티인씨알정, dose_text: 1정, meal_relation: BEFORE, slots: [MORNING] } ] }
+                last_updated_at: '2026-11-20T10:00:00+09:00'
+                intake: { completed_count: 3, total: 4, next_unanswered: DRUG_REACTION }
+                doctor_view_consented: true
+                today_appointment_exists: false
+  /share-links:
+    post:
+      tags: [health-card]
+      summary: QR 열람 링크 발급 (05-01 들어올 때·QR 크게 보기, 03-06 시트 열 때)
+      description: |
+        새로 발급하면 이전 유효 링크는 폐기됩니다(사용자당 유효 링크 1개).
+        토큰 원문은 이 응답에서만 한 번 내려가고 서버에 저장되지 않습니다.
+        화면(05-01 · 03-06)이 열린 채로 `expires_at`이 지나면 앱이 이 API를 다시 불러 QR을 자동으로 바꿉니다.
+      responses:
+        '201':
+          description: 발급됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareLink' }
+              example: { url: 'https://itdam.example/r/3q9Zk...', expires_at: '2026-11-22T14:10:00+09:00', ttl_minutes: 10 }
+        '409':
+          description: 열람 동의 없음(`DOCTOR_VIEW_CONSENT_REQUIRED`) 또는 보여줄 항목이 없음(`NO_VISIBLE_ITEMS`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /share-settings:
+    get:
+      tags: [health-card]
+      summary: 공개 설정 (05-03)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareSettings' }
+    put:
+      tags: [health-card]
+      summary: 공개 항목 저장 (05-03 토글)
+      description: 토글을 누를 때마다 전체 값을 보냅니다. 열람 동의 전이면 409.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShareSettingsInput' }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareSettings' }
+        '409':
+          description: '`DOCTOR_VIEW_CONSENT_REQUIRED`'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ───────────── public ─────────────
+  /public/reports/{token}:
+    get:
+      tags: [public]
+      summary: 웹 레포트 데이터 (05-02, 로그인 없음)
+      description: |
+        웹 페이지가 이 API로 데이터를 받아 그립니다. 끈 항목은 응답에서 아예 빠집니다.
+        만료·폐기·없는 토큰은 모두 같은 410을 줘서 토큰이 있었는지 알 수 없게 합니다.
+        응답 헤더: `Cache-Control: no-store`, `X-Robots-Tag: noindex`. 토큰은 액세스 로그에서 가립니다.
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string, minLength: 43, maxLength: 43 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicReport' }
+              example:
+                header: { name: 홍길동, birth_year: 1958, sex: M, blood_abo: A, blood_rh: POS }
+                notice: 본인이 입력한 내용입니다 · 의료진 미확인
+                last_updated_at: '2026-11-20T10:00:00+09:00'
+                expires_at: '2026-11-22T14:10:00+09:00'
+                drug_reactions: { state: ENTERED, items: [ { drug_name: CT 조영제, symptom: 어지러움 }, { drug_name: null, symptom: 두드러기 } ] }
+                medications: { state: ENTERED, items: [ { name: 가스티인씨알정, dose_text: 1알, meal_relation: BEFORE, slots: [MORNING] } ] }
+                diagnoses: { state: ENTERED, items: [ { name: 고혈압, period: { type: YEAR, year: 2022 }, hospital_name: 예시의원 } ] }
+                history: { state: ENTERED, surgeries: [], admissions: [], implants: [ { device_type: 스텐트, period: { type: YEAR, year: 2021 }, note: null } ] }
+        '410':
+          description: '`SHARE_LINK_UNAVAILABLE` 열람할 수 없는 페이지'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  # ───────────── notifications ─────────────
+  /notification-settings:
+    get:
+      tags: [notifications]
+      summary: 알림 설정 (06-03)
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationSettings' }
+              example:
+                medication_enabled: true
+                appointment_enabled: true
+                medication_times: { MORNING: '08:00', LUNCH: '12:30', DINNER: '18:30', BEDTIME: '22:00' }
+    put:
+      tags: [notifications]
+      summary: 알림 설정 저장 (06-03 토글)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [medication_enabled, appointment_enabled]
+              properties:
+                medication_enabled: { type: boolean }
+                appointment_enabled: { type: boolean }
+      responses:
+        '200':
+          description: 저장됨
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationSettings' }
+  /notifications:
+    get:
+      tags: [notifications]
+      summary: 알림 내역 (06-04)
+      description: |
+        🔸 서버 보관 30일, 최근 순. 앱 안 목록이라 묶음 · 병원 이름이 들어간 문구를 줍니다.
+        잠금화면 푸시는 이름 없는 고정 문구와 `data`(id)만 보냅니다(공통 규칙 A3).
+      parameters:
+        - name: type
+          in: query
+          schema: { type: string, enum: [APPOINTMENT, MEDICATION] }
+          description: 없으면 전체. MEDICATION은 MEDICATION_NO_CHECK도 포함
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Notification' }
+                  next_cursor: { type: [string, 'null'] }
+              example:
+                items:
+                  - { id: 501, type: APPOINTMENT, title: 오늘은 예시내과 진료일입니다., body: '홈에서 [진료 시작]을 누르고 건강 카드를 의사 선생님께 보여주세요.', target_date: '2026-11-22', sent_at: '2026-11-22T08:00:00+09:00' }
+                  - { id: 498, type: MEDICATION, title: 아침 약 드실 시간이에요, body: 식후 30분 감기약 챙겨 드세요., target_date: '2026-11-21', sent_at: '2026-11-21T08:00:00+09:00' }
+                next_cursor: null
+  /push-tokens:
+    put:
+      tags: [notifications]
+      summary: 푸시 토큰 등록·갱신 (앱 시작, 로그인 직후, FCM 토큰 바뀔 때)
+      description: |
+        A4. `device_id` 기준으로 한 행만 둡니다(upsert).
+        - 이 기기 행이 있으면 소유자를 지금 로그인한 사용자로 바꾸고 토큰을 고칩니다. 같은 FCM 토큰이 다른 기기 행에 있으면 그 행은 지웁니다.
+        - 그래서 로그아웃 · 계정 변경 뒤 이전 계정의 알림이 이 기기로 오지 않습니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_id, platform, token]
+              properties:
+                device_id: { $ref: '#/components/schemas/DeviceId' }
+                platform: { type: string, enum: [ANDROID, IOS] }
+                token: { type: string, maxLength: 4096 }
+      responses:
+        '204': { description: 저장됨 }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    DateQuery:
+      name: date
+      in: query
+      required: false
+      description: 보는 날짜. 없으면 오늘(KST)
+      schema: { type: string, format: date }
+  responses:
+    Unauthorized:
+      description: '`ACCESS_TOKEN_EXPIRED`(갱신 후 재시도) · `ACCESS_TOKEN_INVALID`(다시 로그인)'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: '`NOT_FOUND` 없거나 본인 기록이 아님'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        message: { type: string, description: 개발자용 설명. 앱 문구로 쓰지 않음. 건강정보 넣지 않음 }
+        fields:
+          type: object
+          additionalProperties: { type: string }
+          description: 'VALIDATION_FAILED · PAST_DATE일 때 칸별 이유(예: { "appt_date": "past" })'
+        details:
+          type: object
+          description: '코드별 추가 정보. SIGNUP_INCOMPLETE → { signup_step }, RATE_LIMITED → { retry_after_seconds }'
+          additionalProperties: true
+    ErrorCode:
+      type: string
+      description: 공통 규칙 A1 표 참고. 앱은 모르는 코드가 오면 HTTP 상태로 처리(5xx 재시도, 그 외 안내)
+      enum: [VALIDATION_FAILED, PAST_DATE, REQUIRED_CONSENTS_MISSING, CONSENT_NOT_WITHDRAWABLE, ACCESS_TOKEN_EXPIRED, ACCESS_TOKEN_INVALID, REFRESH_TOKEN_INVALID, REFRESH_TOKEN_REUSED, SOCIAL_TOKEN_INVALID, SIGNUP_INCOMPLETE, NOT_FOUND, SIGNUP_STEP_MISMATCH, DOCTOR_VIEW_CONSENT_REQUIRED, NO_VISIBLE_ITEMS, FUTURE_DATE, MEDICATION_NOT_DUE, NOT_TODAY_APPOINTMENT, FUTURE_APPOINTMENT, MEASUREMENT_TYPE_MISMATCH, OCR_NOT_READY, OCR_JOB_EXPIRED, BUNDLES_EXIST, SHARE_LINK_UNAVAILABLE, IMAGE_TOO_LARGE, UNSUPPORTED_IMAGE, RATE_LIMITED, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
+    DeviceId:
+      type: string
+      format: uuid
+      description: 앱이 처음 실행될 때 만들어 기기 안(Keychain · EncryptedSharedPreferences)에 보관하는 UUID v4. 로그아웃 · 계정 변경에도 유지, 앱 삭제 시 새로 생김
+    AuthTokens:
+      type: object
+      required: [access_token, refresh_token, expires_in, signup_step]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, description: '액세스 토큰 유효 초(🔸 3600)' }
+        refresh_expires_in: { type: integer, description: '리프레시 토큰 유효 초(🔸 60일 = 5184000)' }
+        signup_step: { $ref: '#/components/schemas/SignupStep' }
+    SignupStep:
+      type: string
+      enum: [CONSENT, PROFILE, DONE]
+      description: 동의 전 / 기본 정보 전 / 가입 완료
+    Profile:
+      type: object
+      required: [name, birth_date, sex]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 20, description: 🔸 최대 20자 }
+        birth_date: { type: string, format: date, description: 오늘 이전 }
+        sex: { type: string, enum: [M, F] }
+        blood_abo: { type: [string, 'null'], enum: [A, B, AB, O, UNKNOWN, null], description: 🔸 선택 }
+        blood_rh: { type: [string, 'null'], enum: [POS, NEG, UNKNOWN, null] }
+    Me:
+      type: object
+      required: [signup_step]
+      properties:
+        signup_step: { $ref: '#/components/schemas/SignupStep' }
+        profile:
+          oneOf:
+            - $ref: '#/components/schemas/Profile'
+            - type: 'null'
+    ConsentType:
+      type: string
+      enum: [AGE_OVER_14, TERMS, PRIVACY, HEALTH_DATA, DOCTOR_VIEW]
+      description: AGE_OVER_14 = 01-02 "만 14세 이상입니다 (필수)"
+    ConsentDoc:
+      type: object
+      required: [type, version, title, required, url]
+      properties:
+        type: { $ref: '#/components/schemas/ConsentType' }
+        version: { type: string }
+        title: { type: string }
+        required: { type: boolean, description: 가입 필수 여부 }
+        url: { type: [string, 'null'], description: 본문 웹 주소. `/consent-docs`는 AGE_OVER_14를 주지 않음 }
+    Consent:
+      type: object
+      required: [type, doc_version, agreed_at]
+      properties:
+        type: { $ref: '#/components/schemas/ConsentType' }
+        doc_version: { type: string }
+        agreed_at: { type: string, format: date-time }
+    Disease:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        measurement_type: { type: [string, 'null'], enum: [BP, GLUCOSE, null] }
+    Period:
+      description: 시기. type=YEAR일 때만 year가 있음
+      type: [object, 'null']
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [YEAR, WITHIN_5Y, Y5_TO_10, OVER_10Y, UNKNOWN]
+          description: 2024년 / 최근 5년 안 / 5~10년 전 / 10년 지남 / 시기 모름
+        year: { type: integer, minimum: 1900 }
+    IntakeAnswerValue:
+      type: string
+      enum: ['YES', 'NO', DONT_KNOW, SKIPPED]
+      description: 있어요 / 없어요 / 잘 몰라요(지금 먹는 약만) / 건너뜀
+    IntakeOverview:
+      type: object
+      required: [items, completed_count]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [item, status]
+            properties:
+              item: { type: string, enum: [DIAGNOSIS, DRUG_REACTION, SURGERY_ADMISSION, CURRENT_MEDS] }
+              status: { type: string, enum: [ANSWERED, SKIPPED, UNANSWERED], description: 작성 완료 / 건너뜀 / 미응답 }
+        completed_count: { type: integer, minimum: 0, maximum: 4, description: 🔸 작성 완료 + 건너뜀 }
+        next_unanswered:
+          type: [string, 'null']
+          enum: [DIAGNOSIS, DRUG_REACTION, SURGERY_ADMISSION, CURRENT_MEDS, null]
+          description: 01-13 "이어서 작성" 대상. 앱이 현재 항목을 모르므로 서버는 첫 미응답을 줌. 01-13의 "뒤 번호 먼저" 규칙은 앱이 items로 계산
+    DiagnosisItem:
+      type: object
+      required: [id, name, hospital_unknown, complete]
+      properties:
+        id: { type: integer, format: int64 }
+        disease_code: { type: [string, 'null'] }
+        name: { type: string, description: '목록 병은 병명, 직접 입력은 적은 그대로' }
+        period: { $ref: '#/components/schemas/Period' }
+        hospital_name: { type: [string, 'null'] }
+        hospital_unknown: { type: boolean }
+        treatment_status: { type: [string, 'null'], enum: [TREATING, NOT_TREATING, UNKNOWN, null] }
+        complete: { type: boolean, description: '01-06 카드 "입력 완료 / 작성 중"' }
+    DiagnosesAnswer:
+      type: object
+      required: [answer, items]
+      properties:
+        answer:
+          oneOf:
+            - $ref: '#/components/schemas/IntakeAnswerValue'
+            - type: 'null'
+          description: null = 미응답
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DiagnosisItem' }
+    DiagnosesAnswerInput:
+      type: object
+      required: [answer, items]
+      properties:
+        answer: { type: string, enum: ['YES', 'NO', SKIPPED] }
+        items:
+          type: array
+          items:
+            type: object
+            description: disease_code 또는 custom_name 중 하나
+            properties:
+              id: { type: integer, format: int64 }
+              disease_code: { type: string }
+              custom_name: { type: string, maxLength: 50 }
+              period: { $ref: '#/components/schemas/Period' }
+              hospital_name: { type: [string, 'null'], maxLength: 100 }
+              hospital_unknown: { type: boolean, default: false }
+              treatment_status: { type: [string, 'null'], enum: [TREATING, NOT_TREATING, UNKNOWN, null] }
+    DrugReactionsAnswer:
+      type: object
+      required: [answer, items]
+      properties:
+        answer: { type: [string, 'null'], enum: ['YES', 'NO', SKIPPED, null] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [symptom]
+            properties:
+              id: { type: integer, format: int64 }
+              drug_name: { type: [string, 'null'], maxLength: 100 }
+              symptom: { type: string, minLength: 1, maxLength: 500 }
+    SurgeriesAnswer:
+      type: object
+      required: [answer, items]
+      properties:
+        answer: { type: [string, 'null'], enum: ['YES', 'NO', SKIPPED, null] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name]
+            properties:
+              id: { type: integer, format: int64 }
+              name: { type: string, minLength: 1, maxLength: 100 }
+              period: { $ref: '#/components/schemas/Period' }
+    AdmissionsAnswer:
+      type: object
+      required: [answer, items]
+      properties:
+        answer: { type: [string, 'null'], enum: ['YES', 'NO', SKIPPED, null] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [reason]
+            properties:
+              id: { type: integer, format: int64 }
+              reason: { type: string, minLength: 1, maxLength: 200 }
+              period: { $ref: '#/components/schemas/Period' }
+              hospital_name: { type: [string, 'null'], maxLength: 100 }
+    ImplantsAnswer:
+      type: object
+      required: [answer, items]
+      properties:
+        answer: { type: [string, 'null'], enum: ['YES', 'NO', SKIPPED, null] }
+        items:
+          type: array
+          items:
+            type: object
+            required: [device_type]
+            properties:
+              id: { type: integer, format: int64 }
+              device_type: { type: string, minLength: 1, maxLength: 50, description: '칩 값(스텐트/심박동기/인공관절/인공판막) 또는 직접 입력' }
+              period: { $ref: '#/components/schemas/Period' }
+              note: { type: [string, 'null'], maxLength: 200 }
+    DoseSlot:
+      type: string
+      enum: [MORNING, LUNCH, DINNER, BEDTIME, PRN]
+      description: 아침 / 점심 / 저녁 / 취침 전 / 필요할 때
+    MealRelation:
+      type: [string, 'null']
+      enum: [BEFORE, AFTER, WITH, ANY, null]
+      description: 식전 / 식후 / 식중 / 식사무관
+    Storage:
+      type: [string, 'null']
+      enum: [ROOM_TEMP, ROOM_TEMP_LIGHT_PROTECTED, null]
+      description: 04-06 주의사항 칩. 실온보관 / 차광실온보관
+    DrugCandidate:
+      type: object
+      required: [mfds_item_seq, name]
+      properties:
+        mfds_item_seq: { type: string, description: '식약처 품목일련번호(🔸 칸 이름 확인 필요)' }
+        name: { type: string }
+        image_url: { type: [string, 'null'], pattern: '^https://', description: '약 낱알 이미지 주소. 항상 https(http 원본은 서버가 받아 https로 줌). 없으면 null' }
+    DayProgress:
+      type: object
+      description: 날짜 하나의 복용 진행도(R2). 고리 = checked_count / due_count. PRN 제외
+      required: [date, due_count, checked_count, has_appointment, is_future]
+      properties:
+        date: { type: string, format: date }
+        due_count: { type: integer, minimum: 0, description: 그날 먹을 칸 수(약 × 시간대) }
+        checked_count: { type: integer, minimum: 0, description: 그중 체크된 칸 수 }
+        has_appointment: { type: boolean, description: 그날 진료(검사 포함)가 있음 }
+        is_future: { type: boolean, description: 오늘(KST) 이후. 앱은 점선 고리 }
+    DayDoses:
+      type: object
+      required: [date, editable, slots, prn_only_bundles, has_any_medication, progress]
+      properties:
+        date: { type: string, format: date }
+        progress: { $ref: '#/components/schemas/DayProgress' }
+        editable: { type: boolean, description: 앞으로의 날짜면 false(보기만) }
+        has_any_medication: { type: boolean, description: false면 "등록한 약이 없어요" }
+        slots:
+          type: array
+          description: 그 날짜에 약이 있는 시간대만, 아침→취침 전 순
+          items:
+            type: object
+            required: [slot, checked, bundles]
+            properties:
+              slot: { type: string, enum: [MORNING, LUNCH, DINNER, BEDTIME] }
+              checked: { type: boolean, description: 시간대 동그라미. 매일 먹는 약이 모두 체크됐을 때 true }
+              bundles:
+                type: array
+                items: { $ref: '#/components/schemas/DoseBundle' }
+        prn_only_bundles:
+          type: array
+          description: 필요할 때 먹는 약만 있는 묶음(상비약). 시간대 구역들 맨 아래에 약봉투만 표시(02-01 최종)
+          items: { $ref: '#/components/schemas/DoseBundle' }
+    DoseBundle:
+      type: object
+      required: [bundle_id, name, meal_relations, checked, has_prn, medications]
+      properties:
+        bundle_id: { type: integer, format: int64 }
+        name: { type: string }
+        meal_relations:
+          type: array
+          description: 'M2. 용법 칩. 이 시간대에 먹는 이 묶음 약들의 용법을 중복 없이 식전 → 식중 → 식후 → 식사무관 순으로. 용법이 없는 약은 빠짐. 비면 칩 없음'
+          uniqueItems: true
+          items: { type: string, enum: [BEFORE, WITH, AFTER, ANY] }
+        checked: { type: boolean, description: 묶음 동그라미 }
+        has_prn: { type: boolean, description: true면 동그라미 체크 시 02-03 팝업 }
+        medications:
+          type: array
+          items:
+            type: object
+            required: [medication_id, name, dose_text, is_prn, checked]
+            properties:
+              medication_id: { type: integer, format: int64 }
+              name: { type: string }
+              dose_text: { type: string }
+              is_prn: { type: boolean, description: '[필요할 때] 칩' }
+              checked: { type: boolean, description: PRN은 그 날짜 PRN 체크 여부 }
+    DoseCheckInput:
+      type: object
+      required: [date, scope, checked]
+      properties:
+        date: { type: string, format: date }
+        slot: { type: string, enum: [MORNING, LUNCH, DINNER, BEDTIME], description: 'scope=SLOT·BUNDLE이면 필수, MEDICATION이면 PRN 약일 때 생략' }
+        scope: { type: string, enum: [SLOT, BUNDLE, MEDICATION] }
+        bundle_id: { type: integer, format: int64, description: scope=BUNDLE일 때 }
+        medication_id: { type: integer, format: int64, description: scope=MEDICATION일 때 }
+        checked: { type: boolean }
+        prn_medication_ids:
+          type: array
+          default: []
+          uniqueItems: true
+          items: { type: integer, format: int64 }
+          description: 'M4. 02-03 팝업에서 [먹었어요]라고 답한 필요할 때 먹는 약 id. 묶음마다 다른 답을 한 번에 담음'
+    Medication:
+      type: object
+      required: [id, name, dose_text, continuous, slots, is_prn]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        dose_text: { type: string, description: 한 번에 먹는 양(예 1알) }
+        daily_times: { type: [integer, 'null'], readOnly: true, description: '서버 계산 = 시간대 수(PRN 제외). PRN 약은 null' }
+        duration_days: { type: [integer, 'null'] }
+        continuous: { type: boolean, description: 계속 먹어요 }
+        end_date: { type: [string, 'null'], format: date, description: 서버 계산 }
+        slots:
+          type: array
+          items: { $ref: '#/components/schemas/DoseSlot' }
+        meal_relation: { $ref: '#/components/schemas/MealRelation' }
+        caution: { type: [string, 'null'], description: 주의사항 글자(칩 말고 적은 문장 그대로) }
+        is_prn: { type: boolean }
+        storage: { $ref: '#/components/schemas/Storage' }
+        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(GET /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
+        ingredient_name: { type: [string, 'null'], maxLength: 300, description: 'OCR ingredient_name. 화면 표시 없음, 보관만' }
+        strength: { type: [string, 'null'], maxLength: 50, description: 'OCR strength(예 40mg, "0.5mg / 1000mg"). 이름과 따로 보관' }
+        instruction_raw: { type: [string, 'null'], maxLength: 500, description: 'OCR administration_timing 원문 그대로(예 "저녁식사와 함께")' }
+        dose_columns_raw:
+          type: [object, 'null']
+          description: 'OCR dose_columns_raw. 약봉투 표 숫자 원문 {투약량, 횟수, 일수}(문자열). 보관만'
+          additionalProperties: { type: [string, 'null'] }
+        image_url: { type: [string, 'null'], readOnly: true, pattern: '^https://', description: 'mfds_item_seq로 가져온 약 이미지(04-02 · 04-05 · 04-06 이름 왼쪽). 항상 https. 없으면 기본 알약 아이콘' }
+        ended: { type: boolean, readOnly: true, description: '끝나는 날 < 오늘(KST). 04-02 맨 아래 "끝난 약"' }
+    MedicationInput:
+      type: object
+      required: [name, dose_text, continuous, slots]
+      properties:
+        id: { type: integer, format: int64, description: 묶음 PUT에서 기존 약이면 넣음(R3 id 유지) }
+        ocr_index: { type: [integer, 'null'], description: '등록 때만. OcrJob.medications[].index. 넣으면 OCR 원문 칸(ingredient_name · strength · instruction_raw · dose_columns_raw) 중 앱이 안 보낸 칸을 OCR 결과에서 채움' }
+        name: { type: string, minLength: 1, maxLength: 100 }
+        dose_text: { type: string, minLength: 1, maxLength: 30 }
+        duration_days: { type: [integer, 'null'], minimum: 1, maximum: 365, description: 'continuous=false면 필수. slots=[PRN]이면 무시하고 null로 저장' }
+        continuous: { type: boolean, description: 'slots=[PRN]이면 서버가 true로 저장' }
+        slots:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: '#/components/schemas/DoseSlot' }
+          description: PRN은 다른 시간대와 같이 고를 수 없음(04-06 최종)
+        meal_relation: { $ref: '#/components/schemas/MealRelation' }
+        caution: { type: [string, 'null'], maxLength: 300, description: 주의사항 글자 입력 }
+        storage: { $ref: '#/components/schemas/Storage' }
+        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(GET /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
+        ingredient_name: { type: [string, 'null'], maxLength: 300, description: 'OCR ingredient_name. 화면 표시 없음, 보관만' }
+        strength: { type: [string, 'null'], maxLength: 50, description: 'OCR strength(예 40mg, "0.5mg / 1000mg"). 이름과 따로 보관' }
+        instruction_raw: { type: [string, 'null'], maxLength: 500, description: 'OCR administration_timing 원문 그대로(예 "저녁식사와 함께")' }
+        dose_columns_raw:
+          type: [object, 'null']
+          description: 'OCR dose_columns_raw. 약봉투 표 숫자 원문 {투약량, 횟수, 일수}(문자열). 보관만'
+          additionalProperties: { type: [string, 'null'] }
+    Bundle:
+      type: object
+      required: [id, name, start_date, notify, source, medication_count, medications]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        start_date: { type: string, format: date }
+        notify: { type: boolean }
+        source: { type: string, enum: [PHOTO, MANUAL], readOnly: true }
+        dispensing_date: { type: [string, 'null'], format: date, description: 'OCR dispensing_date(조제일)' }
+        hospital_name: { type: [string, 'null'], maxLength: 100, description: 'OCR hospital_name. 화면 표시는 🔸 미정' }
+        pharmacy_name: { type: [string, 'null'], maxLength: 100, description: 'OCR pharmacy_name' }
+        medication_count: { type: integer }
+        medications:
+          type: array
+          items: { $ref: '#/components/schemas/Medication' }
+    BundleInput:
+      type: object
+      required: [name, start_date, notify, source, medications]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 30, description: 🔸 최대 길이 }
+        start_date: { type: string, format: date }
+        notify: { type: boolean, description: PRN만 있는 묶음이면 서버가 false로 저장 }
+        source: { type: string, enum: [PHOTO, MANUAL] }
+        ocr_job_id: { type: [integer, 'null'], format: int64, description: source=PHOTO면 필수. 저장 뒤 사진 · 결과 삭제 }
+        dispensing_date: { type: [string, 'null'], format: date, description: 'OCR dispensing_date(조제일)' }
+        hospital_name: { type: [string, 'null'], maxLength: 100, description: 'OCR hospital_name. 화면 표시는 🔸 미정' }
+        pharmacy_name: { type: [string, 'null'], maxLength: 100, description: 'OCR pharmacy_name' }
+        medications:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/MedicationInput' }
+    BundleUpdateInput:
+      type: object
+      description: 'M5. 묶음 수정용. source · ocr_job_id 없음. 보내지 않은 약 봉투 칸(조제일 · 병원 · 약국)은 그대로'
+      required: [name, start_date, notify, medications]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 30 }
+        start_date: { type: string, format: date, description: 정정으로 보고 지난 날짜에도 반영(R3) }
+        notify: { type: boolean }
+        dispensing_date: { type: [string, 'null'], format: date, description: 'OCR dispensing_date(조제일)' }
+        hospital_name: { type: [string, 'null'], maxLength: 100, description: 'OCR hospital_name. 화면 표시는 🔸 미정' }
+        pharmacy_name: { type: [string, 'null'], maxLength: 100, description: 'OCR pharmacy_name' }
+        medications:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/MedicationInput' }
+    OcrJob:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: integer, format: int64 }
+        status: { type: string, enum: [PENDING, DONE, FAILED] }
+        poll_after_ms: { type: [integer, 'null'], description: PENDING일 때 다음 조회까지 기다릴 시간 }
+        error_code:
+          type: [string, 'null']
+          enum: [UNREADABLE, NOT_ENVELOPE, TIMEOUT, ENGINE_ERROR, null]
+          description: '글자를 못 읽음 / 약봉투 · 처방전이 아님 / 시간 초과 / OCR 엔진 오류. 앱은 모두 "글자를 읽지 못했어요" + [다시 찍기]'
+        image_url: { type: [string, 'null'], description: '"실제 원문 확대"용, 🔸 5분 유효 서명 주소' }
+        expires_at: { type: string, format: date-time, description: 사진 · 결과 삭제 예정 시각 }
+        normalizer_version: { type: [string, 'null'], description: '복용 시점 문장을 나눈 규칙 묶음 버전(예 timing-1)' }
+        captured_on: { type: [string, 'null'], format: date, description: 촬영한 날(요청의 captured_on, 없으면 받은 날 KST) }
+        start_date_default: { type: [string, 'null'], format: date, description: '04-05 먹기 시작한 날 기본값 = 조제일, 못 읽었으면 captured_on' }
+        envelope:
+          type: [object, 'null']
+          description: 약봉투 전체 칸(DONE일 때)
+          properties:
+            dispensing_date: { type: [string, 'null'], format: date, description: 'OCR dispensing_date(조제일)' }
+            hospital_name: { type: [string, 'null'] }
+            pharmacy_name: { type: [string, 'null'] }
+            date_discrepancy_note: { type: [string, 'null'], description: 'OCR date_discrepancy_note. 안내문과 영수증 날짜가 다를 때 OCR이 남긴 말. 있으면 needs_check에 dispensing_date' }
+            needs_check: { type: array, items: { type: string } }
+        medications:
+          type: array
+          items: { $ref: '#/components/schemas/OcrMedication' }
+    TimingParse:
+      type: object
+      description: 복용 시점 문장을 서버가 나눈 결과(공통 규칙 "복용 시점 문장 → 시간대 · 용법"). 못 찾은 칸은 null · 빈 배열
+      required: [slots, meal_relation, meal_offset_minutes, is_prn]
+      properties:
+        slots: { type: array, items: { $ref: '#/components/schemas/DoseSlot' } }
+        meal_relation: { $ref: '#/components/schemas/MealRelation' }
+        meal_offset_minutes: { type: [integer, 'null'], description: '"식후 30분"의 30. 저장 칸 없음(원문으로 보관)' }
+        is_prn: { type: boolean }
+    OcrMedication:
+      type: object
+      description: |
+        OCR 결과 형식(10/24) → 잇담 칸 대응. 못 읽었거나 애매한 칸은 null + `needs_check`에 칸 이름(추측 금지).
+        | OCR 결과 | 여기 | 약 저장 칸 |
+        |---|---|---|
+        | drug_name | name | name ("…"로 잘렸으면 needs_check) |
+        | ingredient_name | ingredient_name | ingredient_name (보관만) |
+        | strength | strength | strength |
+        | dose_per_time + dose_unit | dose_per_time, dose_unit | dose_text("1정") |
+        | frequency_per_day | frequency_per_day | 저장 안 함. daily_times는 서버가 시간대 수로 계산. 시간대 수와 다르면 needs_check에 slots |
+        | administration_timing | timing_raw, timing_parse | slots · meal_relation (서버 정규화), 원문은 instruction_raw |
+        | duration_days | duration_days | duration_days |
+        | precautions[] | precautions | caution(줄바꿈으로 합침), storage(보관 문구가 있으면 칩) |
+        | dose_columns_raw | dose_columns_raw | dose_columns_raw (보관만) |
+        | needs_review | ocr_needs_review | true면 needs_check에 dose_text · duration_days · slots |
+        | dispensing_date · hospital_name · pharmacy_name · date_discrepancy_note | envelope | 묶음 칸 |
+
+        약 이미지: 서버는 OCR로 읽은 약 이름으로 이미지를 찾아 붙이지 않습니다(이름이 잘리거나 틀릴 수 있음). 그래서 OcrMedication에는 이미지가 없고, 04-06에서 후보를 골라 `mfds_item_seq`를 보냈을 때만 약에 `image_url`이 생깁니다.
+      required: [index, timing_parse, needs_check, duplicate_candidates, draft]
+      properties:
+        index: { type: integer, description: 봉투 안 순서. 등록 때 MedicationInput.ocr_index로 돌려보냄 }
+        name: { type: [string, 'null'] }
+        ingredient_name: { type: [string, 'null'] }
+        strength: { type: [string, 'null'] }
+        dose_per_time: { type: [number, 'null'] }
+        dose_unit: { type: [string, 'null'], description: '정 · 캡슐 · 포 · mL 등 원문' }
+        frequency_per_day: { type: [integer, 'null'] }
+        duration_days: { type: [integer, 'null'] }
+        timing_raw: { type: [string, 'null'], description: 'OCR administration_timing 원문. 04-05에서 읽은 값 옆에 보여 줌(PRD R06 원문 병기)' }
+        timing_parse: { $ref: '#/components/schemas/TimingParse' }
+        precautions: { type: array, items: { type: string } }
+        dose_columns_raw:
+          type: [object, 'null']
+          additionalProperties: { type: [string, 'null'] }
+        ocr_needs_review: { type: boolean, description: OCR의 needs_review 그대로 }
+        needs_check:
+          type: array
+          items: { type: string, enum: [name, dose_text, duration_days, slots, meal_relation] }
+          description: 확인 필요 칸 이름(draft 칸 기준). 앱은 "확인 필요"로 표시하고 하나라도 남으면 [저장하기]를 막음
+        duplicate_candidates:
+          type: array
+          description: 지금 먹고 있는 약 중 이름(함량 제외)이 같은 약. 앱은 "이미 등록된 약이 있어요"만 보여 주고 막지 않음
+          items:
+            type: object
+            properties:
+              medication_id: { type: integer, format: int64 }
+              bundle_id: { type: integer, format: int64 }
+              bundle_name: { type: string }
+              name: { type: string }
+        draft:
+          type: object
+          description: 04-05 확인 화면 기본값(MedicationInput 모양). needs_check 칸은 비어 있음
+          properties:
+            name: { type: [string, 'null'] }
+            dose_text: { type: [string, 'null'] }
+            duration_days: { type: [integer, 'null'] }
+            continuous: { type: boolean }
+            slots: { type: array, items: { $ref: '#/components/schemas/DoseSlot' } }
+            meal_relation: { $ref: '#/components/schemas/MealRelation' }
+            storage: { $ref: '#/components/schemas/Storage' }
+            caution: { type: [string, 'null'] }
+    AppointmentState:
+      type: string
+      enum: [BEFORE_MEMO, MEMO_WRITTEN, TODAY, STARTED, SUMMARIZED, PAST_NO_SUMMARY]
+      description: |
+        서버 계산(오늘 = KST). 홈 카드 버튼:
+        BEFORE_MEMO=[진료 준비 메모 작성], MEMO_WRITTEN=[메모 추가], TODAY=[메모 추가][진료 시작],
+        STARTED=[메모 추가][진료 요약 작성], SUMMARIZED=지난 진료(요약 있음),
+        PAST_NO_SUMMARY=날짜가 지났고 요약 없음("지난 진료 · 진료 요약 없음", [진료 요약 작성] 가능)
+    AppointmentCard:
+      type: object
+      required: [id, kind, hospital_text, appt_date, days_left, state]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [VISIT, TEST] }
+        hospital_text: { type: string }
+        appt_date: { type: string, format: date }
+        appt_time: { type: [string, 'null'], pattern: '^\d{2}:\d{2}$' }
+        days_left: { type: integer, description: '"이틀 뒤", "오늘" 표시용. 음수=지난 진료' }
+        state: { $ref: '#/components/schemas/AppointmentState' }
+        has_summary: { type: boolean }
+    DiseaseChoice:
+      type: [string, 'null']
+      enum: [HTN, DM, OTHER, null]
+      description: '03-02 "어떤 병으로 가나요?" 고혈압 / 당뇨병 / 그 밖의 진료. null = 안 고름. HTN→혈압 칸, DM→혈당 칸'
+    AppointmentInput:
+      type: object
+      required: [kind, hospital_text, appt_date]
+      properties:
+        kind: { type: string, enum: [VISIT, TEST] }
+        hospital_text: { type: string, minLength: 1, maxLength: 100 }
+        appt_date: { type: string, format: date, description: 오늘 이후 }
+        appt_time: { type: [string, 'null'], pattern: '^\d{2}:\d{2}$' }
+        disease_choice: { $ref: '#/components/schemas/DiseaseChoice' }
+        custom_disease_name: { type: [string, 'null'], maxLength: 50, description: 'A6. disease_choice=OTHER일 때만 직접 적은 병명(🔸 최대 50자, 비워도 됨)' }
+        prep_note: { type: [string, 'null'], maxLength: 1000, description: '준비할 것. 03-09 검사 · 준비사항(1000자)이 그대로 들어오므로 길이를 1000자로 맞춤' }
+    Memo:
+      type: object
+      properties:
+        questions: { type: [string, 'null'], maxLength: 1000, description: 여러 줄 }
+        memo: { type: [string, 'null'], maxLength: 1000 }
+    BloodPressure:
+      type: object
+      required: [systolic, diastolic, measured_at]
+      properties:
+        systolic: { type: integer, minimum: 40, maximum: 300 }
+        diastolic: { type: integer, minimum: 20, maximum: 200 }
+        measured_at: { type: string, format: date-time }
+    Glucose:
+      type: object
+      properties:
+        glucose: { type: [integer, 'null'], minimum: 10, maximum: 1000, description: mg/dL. 비워 둘 수 있음 }
+        context: { type: [string, 'null'], enum: [FASTING, POSTPRANDIAL, null] }
+    VisitSummaryInput:
+      type: object
+      properties:
+        heard_explanation: { type: [string, 'null'], maxLength: 2000 }
+        med_change: { type: [string, 'null'], enum: [CHANGED, SAME, UNKNOWN, null] }
+        next_appt_known: { type: [string, 'null'], enum: [KNOWN, UNKNOWN, null] }
+        next_appt_date: { type: [string, 'null'], format: date, description: 'M3. KNOWN일 때. 오늘(KST) 이후' }
+        next_appt_time: { type: [string, 'null'], pattern: '^\d{2}:\d{2}$' }
+        todo_note: { type: [string, 'null'], maxLength: 1000, description: 검사 · 준비사항. 다음 진료의 준비할 것으로 복사 }
+    VisitSummary:
+      allOf:
+        - $ref: '#/components/schemas/VisitSummaryInput'
+        - type: object
+          properties:
+            next_appointment:
+              type: [object, 'null']
+              readOnly: true
+              description: 이 요약으로 만든 다음 진료(지웠으면 null)
+              properties:
+                id: { type: integer, format: int64 }
+                appt_date: { type: string, format: date }
+                appt_time: { type: [string, 'null'] }
+            saved_at: { type: string, format: date-time, readOnly: true }
+    Appointment:
+      allOf:
+        - $ref: '#/components/schemas/AppointmentCard'
+        - type: object
+          properties:
+            disease_choice: { $ref: '#/components/schemas/DiseaseChoice' }
+            custom_disease_name: { type: [string, 'null'], description: A6. 그 밖의 진료일 때 직접 적은 병명 }
+            measurement_type: { type: [string, 'null'], enum: [BP, GLUCOSE, null], description: null이면 수치 칸 숨김 }
+            prep_note: { type: [string, 'null'] }
+            started_at: { type: [string, 'null'], format: date-time }
+            memo: { $ref: '#/components/schemas/Memo' }
+            vitals:
+              type: object
+              properties:
+                bp:
+                  oneOf:
+                    - $ref: '#/components/schemas/BloodPressure'
+                    - type: 'null'
+                glucose:
+                  oneOf:
+                    - $ref: '#/components/schemas/Glucose'
+                    - type: 'null'
+            summary:
+              oneOf:
+                - $ref: '#/components/schemas/VisitSummary'
+                - type: 'null'
+    EntryState:
+      type: string
+      enum: [ENTERED, NONE, NOT_ENTERED]
+      description: '있음(목록 있음) / 없음("없어요") / 입력 안 함(건너뜀·미응답). "없음"과 "입력 안 함"을 섞지 않음. 먹는 약(medications)은 따로 정한 순서로 계산(CardSections.medications 설명)'
+    CardSections:
+      type: object
+      properties:
+        diagnoses:
+          type: object
+          properties:
+            state: { $ref: '#/components/schemas/EntryState' }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  period: { $ref: '#/components/schemas/Period' }
+                  hospital_name: { type: [string, 'null'] }
+        history:
+          type: object
+          description: 수술 · 입원 · 몸속 기구
+          properties:
+            state: { $ref: '#/components/schemas/EntryState' }
+            surgeries: { type: array, items: { type: object, properties: { name: { type: string }, period: { $ref: '#/components/schemas/Period' } } } }
+            admissions: { type: array, items: { type: object, properties: { reason: { type: string }, period: { $ref: '#/components/schemas/Period' }, hospital_name: { type: [string, 'null'] } } } }
+            implants: { type: array, items: { type: object, properties: { device_type: { type: string }, period: { $ref: '#/components/schemas/Period' }, note: { type: [string, 'null'] } } } }
+        medications:
+          type: object
+          description: |
+            items = 지금 먹는 약: 끝나는 날이 안 지난 약 + 계속 먹는 약 + 필요할 때 먹는 약(지우지 않은 묶음, 오늘 KST 기준).
+            `state`는 위에서부터 처음 맞는 것으로 정합니다(문진 4번 답과 약을 따로 저장하고 약은 시간이 지나면 끝나므로).
+            1. 지금 먹는 약이 하나라도 있음 → ENTERED(items에 약 이름 등)
+            2. 지우지 않은 묶음이 있고 그 약이 모두 끝남 → NONE
+            3. 문진 4번 답이 NO → NONE
+            4. 그 밖(답이 YES인데 묶음을 모두 지움 · DONT_KNOW · SKIPPED · 미응답) → NOT_ENTERED
+            ENTERED가 아니면 items는 빈 배열. 건강 카드(`GET /health-card`)와 웹 레포트(`GET /public/reports/{token}`)가 같은 규칙을 씁니다.
+          properties:
+            state: { $ref: '#/components/schemas/EntryState' }
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: { type: string }
+                  dose_text: { type: string }
+                  meal_relation: { $ref: '#/components/schemas/MealRelation' }
+                  slots: { type: array, items: { $ref: '#/components/schemas/DoseSlot' } }
+    HealthCard:
+      allOf:
+        - $ref: '#/components/schemas/CardSections'
+        - type: object
+          required: [profile, last_updated_at, intake, doctor_view_consented, today_appointment_exists]
+          properties:
+            profile: { $ref: '#/components/schemas/Profile' }
+            drug_reactions:
+              type: object
+              description: 05-01은 약 이름만. 증상은 주지 않음
+              properties:
+                state: { $ref: '#/components/schemas/EntryState' }
+                drug_names: { type: array, items: { type: string } }
+                unnamed_count: { type: integer, minimum: 0, description: '이름 없는 기록 수 → "이름 모르는 약 n"' }
+            last_updated_at: { type: string, format: date-time, description: '"11월 20일 수정"' }
+            intake:
+              type: object
+              properties:
+                completed_count: { type: integer }
+                total: { type: integer, const: 4 }
+                next_unanswered: { type: [string, 'null'] }
+            doctor_view_consented: { type: boolean, description: false면 QR 자리에 동의 안내 }
+            today_appointment_exists: { type: boolean, description: '05-01 [현재 진료중이신가요?]는 항상 보임. true면 03-03(오늘 진료), false면 03-04(진료 선택)로 보냄. 🔸 요약이 없는 오늘 진료가 있을 때만 true(요약까지 저장한 진료는 셈하지 않음)' }
+    ShareLink:
+      type: object
+      required: [url, expires_at, ttl_minutes]
+      properties:
+        url: { type: string, description: QR에 넣을 주소 }
+        expires_at: { type: string, format: date-time }
+        ttl_minutes: { type: integer, description: 🔸 10 }
+    ShareSettingsInput:
+      type: object
+      required: [show_blood_type, show_medications, show_drug_reactions, show_diagnoses, show_history]
+      properties:
+        show_blood_type: { type: boolean }
+        show_medications: { type: boolean }
+        show_drug_reactions: { type: boolean }
+        show_diagnoses: { type: boolean }
+        show_history: { type: boolean }
+    ShareSettings:
+      allOf:
+        - $ref: '#/components/schemas/ShareSettingsInput'
+        - type: object
+          properties:
+            doctor_view_consent:
+              type: [object, 'null']
+              properties:
+                agreed_at: { type: string, format: date-time }
+                doc_version: { type: string }
+            ttl_minutes: { type: integer }
+    PublicReport:
+      description: 끈 항목은 키 자체가 없음. 순서는 약 반응 → 먹는 약 → 진단받은 병 → 수술 · 입원 · 몸속 기구. 질문 · 메모 · 들은 설명 · 수치는 넣지 않음
+      allOf:
+        - $ref: '#/components/schemas/CardSections'
+        - type: object
+          required: [header, notice, last_updated_at, expires_at]
+          properties:
+            header:
+              type: object
+              properties:
+                name: { type: string }
+                birth_year: { type: integer }
+                sex: { type: string, enum: [M, F] }
+                blood_abo: { type: [string, 'null'] }
+                blood_rh: { type: [string, 'null'] }
+            notice: { type: string }
+            drug_reactions:
+              type: object
+              description: '05-02는 약 이름 + 증상. 이름 없는 기록은 drug_name=null → "이름 모르는 약 · 증상"'
+              properties:
+                state: { $ref: '#/components/schemas/EntryState' }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      drug_name: { type: [string, 'null'] }
+                      symptom: { type: string }
+            last_updated_at: { type: string, format: date-time }
+            expires_at: { type: string, format: date-time }
+    NotificationSettings:
+      type: object
+      required: [medication_enabled, appointment_enabled, medication_times]
+      properties:
+        medication_enabled: { type: boolean }
+        appointment_enabled: { type: boolean }
+        medication_times:
+          type: object
+          description: 서버 고정값. 사용자가 바꾸지 않음
+          properties:
+            MORNING: { type: string }
+            LUNCH: { type: string }
+            DINNER: { type: string }
+            BEDTIME: { type: string }
+    Notification:
+      type: object
+      required: [id, type, title, body, sent_at]
+      properties:
+        id: { type: integer, format: int64 }
+        type: { type: string, enum: [APPOINTMENT, MEDICATION, MEDICATION_NO_CHECK] }
+        title: { type: string }
+        body: { type: string }
+        target_date: { type: [string, 'null'], format: date, description: 누르면 홈에서 이 날짜를 고름 }
+        sent_at: { type: string, format: date-time }

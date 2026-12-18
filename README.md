@@ -2,6 +2,8 @@
 
 잇담 백엔드 API 서버입니다. Python 3.12 · FastAPI · Supabase(PostgreSQL) · Vercel.
 
+처음 이어받는다면 [docs/HANDOFF.md](docs/HANDOFF.md)(현재 상태 · 결정사항 · 다음 작업)부터 읽어 주세요. API 명세는 [docs/openapi.yaml](docs/openapi.yaml) (v0.3.1)입니다.
+
 ## 처음 한 번: 로컬 세팅 (Windows, VS Code 터미널)
 
 ```powershell
@@ -62,7 +64,8 @@ app/
   api/routers/     엔드포인트 (기능별 파일)
   schemas/         요청·응답 모델 (Pydantic)
   services/        비즈니스 로직
-sql/               DB 세팅 SQL v0.6 (11-1 → 11-4 순서로 실행, Supabase에 이미 적용됨)
+sql/               DB 세팅 SQL v0.6 (11-1~11-4는 Supabase에 적용됨, 11-5는 미실행. sql/README.md)
+docs/              인수인계 문서, API 명세 openapi.yaml v0.3.1
 tests/
 ```
 
