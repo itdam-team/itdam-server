@@ -1,7 +1,7 @@
 # 백엔드 인수인계 (2026-12-18 기준)
 
 12/16까지 진행한 백엔드 세팅(Supabase · Vercel · FastAPI)과 로그인 API를 이어받기 위한 문서입니다.
-기준 명세는 **API · DB 명세 v0.3.1**이고, API 명세는 이 폴더의 [openapi.yaml](openapi.yaml)입니다.
+기준 명세는 **API · DB 명세 v0.3.1**이고, 이 폴더의 [openapi.yaml](openapi.yaml)(API)과 [DB_명세서_v0.3.1.md](DB_명세서_v0.3.1.md)(DB)입니다. 실제 DB에 들어간 구조는 [sql/](../sql/)이 기준이고, 명세와 다른 점은 4장에 있습니다.
 
 비밀번호 · 키 값은 저장소에 넣지 않습니다(public 저장소). 필요하면 재헌에게 따로 받으세요.
 
@@ -47,6 +47,8 @@ uvicorn app.main:app --reload
 | `KAKAO_APP_ID` | 카카오 디벨로퍼스 앱 ID(숫자). 아직 미확정(7번) |
 | `DEV_LOGIN` | 키 없이 테스트할 때만 `true`. `provider_token`에 `dev:아무값`을 넣으면 그 값으로 로그인. production에서는 켜도 꺼짐 |
 | `TEST_DATABASE_URL` | 통합 테스트용 로컬 DB(선택) |
+
+Vercel 팀 멤버라면 값을 따로 받지 않고 Vercel CLI로 가져올 수 있습니다: `vercel link` 후 `vercel env pull .env --environment=production`. 받은 뒤 `APP_ENV=local`로 바꾸고 `JWT_SECRET`은 로컬용 값으로 새로 만듭니다. Sensitive로 저장한 값은 비어서 내려오니 그 값만 따로 받습니다.
 
 Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`, `JWT_SECRET`, `GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`를 넣고, 바꾼 뒤에는 Redeploy해야 반영됩니다.
 
