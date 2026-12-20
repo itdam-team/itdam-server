@@ -1,0 +1,28 @@
+name: test
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version-file: .python-version
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: 테스트 DB 만들기
+        run: |
+          docker run -d --name itdam-test-db -e POSTGRES_PASSWORD=local -p 127.0.0.1:54329:5432 -v "$PWD/sql:/sql:ro" postgres:17-alpine
+          # 초기화용 임시 서버는 TCP를 열지 않으므로 -h로 진짜 서버가 뜰 때까지 기다린다.
+          timeout 60 sh -c 'until docker exec itdam-test-db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          docker exec itdam-test-db psql -U postgres -q -f /sql/check/setup_local.sql
+      - run: python -m pytest -v
+        env:
+          TEST_DATABASE_URL: postgresql://itdam_api:local@127.0.0.1:54329/postgres

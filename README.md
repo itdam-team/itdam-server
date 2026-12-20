@@ -38,6 +38,8 @@ pytest
 로그인 흐름 통합 테스트(`tests/test_auth_db.py`)는 `TEST_DATABASE_URL`이 있을 때만 돕니다.
 테스트용 사용자를 실제로 만들기 때문에 **로컬 테스트 DB 주소만** 넣고, Supabase 운영 DB 주소는 넣지 않습니다.
 
+PR을 올리면 GitHub Actions가 같은 방식으로 전체 테스트를 돌립니다(`.github/workflows/test.yml`).
+
 로컬 테스트 DB(Docker Desktop 필요)는 이렇게 만들고 테스트합니다:
 
 ```powershell
