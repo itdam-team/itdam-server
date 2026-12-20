@@ -70,6 +70,9 @@ pytest
 | GET | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요) |
 | GET | `/doses`, `/doses/progress` | 날짜별 약과 체크 · 기간 진행도 |
 | PUT | `/doses/checks` | 복약 체크 저장·취소 |
+| GET · POST · PUT · DELETE | `/appointments`, `/appointments/{id}` | 진료 일정 |
+| POST | `/appointments/{id}/start` | 진료 시작 기록 |
+| PUT | `/appointments/{id}/{memo\|vitals/bp\|vitals/glucose\|summary}` | 질문·메모, 혈압, 혈당, 진료 요약(다음 진료 일정 생성) |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
