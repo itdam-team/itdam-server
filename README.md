@@ -64,7 +64,25 @@ pytest
 | PUT | `/push-tokens` | 이 기기의 푸시 토큰 등록·갱신 (`sec.register_push_token`) |
 | GET | `/diseases`, `/intake` | 병명 목록 · 문진 4개 항목 상태 |
 | GET · PUT | `/intake/{diagnoses\|drug-reactions\|surgeries\|admissions\|implants}` | 문진 답과 기록 |
+| GET · POST · PUT · DELETE | `/med-bundles`, `/med-bundles/{id}` | 약 묶음 등록·조회·수정·삭제 |
+| PUT | `/medications/{id}` | 약 하나 수정 |
+| GET · PUT | `/intake/current-meds` | 지금 먹는 약 답 |
+| GET | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요) |
+| GET | `/doses`, `/doses/progress` | 날짜별 약과 체크 · 기간 진행도 |
+| PUT | `/doses/checks` | 복약 체크 저장·취소 |
+| GET · POST · PUT · DELETE | `/appointments`, `/appointments/{id}` | 진료 일정 |
+| POST | `/appointments/{id}/start` | 진료 시작 기록 |
+| PUT | `/appointments/{id}/{memo\|vitals/bp\|vitals/glucose\|summary}` | 질문·메모, 혈압, 혈당, 진료 요약(다음 진료 일정 생성) |
+| DELETE | `/me/consents/{type}` | 의료진 열람 동의 철회 |
+| GET | `/home`, `/health-card` | 홈 · 건강 카드 |
+| POST | `/share-links` | QR 열람 링크 발급 |
+| GET · PUT | `/share-settings` | 공개 항목 설정 |
+| GET | `/public/reports/{token}` | 웹 레포트 (로그인 없음, `WEB_DATABASE_URL` 필요) |
+| GET · PUT | `/notification-settings` | 알림 설정 |
+| GET | `/notifications` | 알림 내역 |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
+
+명세 57개 중 약봉투 사진 읽기(`/ocr-jobs` 3개)만 아직 없습니다. OCR 엔진과 사진 저장소가 정해지지 않았습니다.
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
 
@@ -107,4 +125,4 @@ tests/
 
 저장소를 Vercel에 연결하면 `requirements.txt`와 `.python-version`(3.12)을 보고 자동으로 빌드합니다.
 Vercel 프로젝트 설정의 Environment Variables에 `DATABASE_URL`, `APP_ENV=production`, `JWT_SECRET`(로컬과 다른 값),
-`GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`를 넣습니다. 바꾼 뒤에는 Redeploy해야 반영됩니다.
+`GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`, `WEB_DATABASE_URL`, `SHARE_BASE_URL`, `MFDS_API_KEY`를 넣습니다. 바꾼 뒤에는 Redeploy해야 반영됩니다.

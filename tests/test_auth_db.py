@@ -13,7 +13,8 @@ pytestmark = pytest.mark.skipif(not TEST_DB, reason="TEST_DATABASE_URL 없음")
 
 @pytest.fixture(scope="module")
 def client():
-    os.environ.update(DATABASE_URL=TEST_DB, JWT_SECRET="t" * 40, DEV_LOGIN="true", APP_ENV="test")
+    os.environ.update(DATABASE_URL=TEST_DB, WEB_DATABASE_URL=TEST_DB.replace("itdam_api", "itdam_web"),
+                      SHARE_BASE_URL="https://web.example", JWT_SECRET="t" * 40, DEV_LOGIN="true", APP_ENV="test")
     from app.core.config import get_settings
     get_settings.cache_clear()
     from app.main import app

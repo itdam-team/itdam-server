@@ -3,6 +3,7 @@ import uuid
 
 import pytest
 
+from app.core.security import decode_access_token
 from tests.test_auth_db import auth, client, login, pytestmark  # noqa: F401
 from tests.test_signup_db import PROFILE, SIGNUP
 
@@ -18,8 +19,9 @@ def new_caller(client):
 
     def call(method, path, body=None):
         res = client.request(method, path, headers=headers, json=body)
-        return res.status_code, res.json()
+        return res.status_code, res.json() if res.content else None
 
+    call.ids = decode_access_token(headers["Authorization"].removeprefix("Bearer "))
     assert call("GET", "/intake")[0] == 403  # 가입 전에는 막힘
     call("POST", "/me/consents", {"items": SIGNUP})
     assert call("PUT", "/me/profile", PROFILE)[0] == 200
