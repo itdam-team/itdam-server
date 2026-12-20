@@ -83,3 +83,34 @@ class AnswerIn[T](BaseModel):
 class Answer[T](BaseModel):
     answer: Literal["YES", "NO", "SKIPPED"] | None
     items: list[T]
+
+
+TreatmentStatus = Literal["TREATING", "NOT_TREATING", "UNKNOWN"]
+
+
+class DiagnosisIn(BaseModel):
+    id: int | None = None
+    disease_code: str | None = None
+    custom_name: Annotated[str, _text(50)] | None = None
+    period: Period | None = None
+    hospital_name: Annotated[str | None, Field(max_length=100), _blank_to_null] = None
+    hospital_unknown: bool = False
+    treatment_status: TreatmentStatus | None = None
+
+    @model_validator(mode="after")
+    def one_disease(self):
+        given = (self.disease_code is not None) + (self.custom_name is not None)
+        if given == 2 or (given == 0 and self.id is None):
+            raise ValueError("disease_code 또는 custom_name 중 하나")
+        return self
+
+
+class Diagnosis(BaseModel):
+    id: int
+    disease_code: str | None
+    name: str
+    period: Period | None
+    hospital_name: str | None
+    hospital_unknown: bool
+    treatment_status: TreatmentStatus | None
+    complete: bool

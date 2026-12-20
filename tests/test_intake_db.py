@@ -110,3 +110,55 @@ def test_cannot_touch_other_users_items(client, call):
 def test_rejects_bad_items(call, items):
     code, body = call("PUT", "/intake/surgeries", {"answer": "YES", "items": items})
     assert code == 400 and body["code"] == "VALIDATION_FAILED"
+
+
+def put_diag(call, *items):
+    return call("PUT", "/intake/diagnoses", {"answer": "YES", "items": list(items)})
+
+
+HTN_FULL = {"disease_code": "HTN", "period": {"type": "YEAR", "year": 2022}, "hospital_name": "예시의원",
+            "treatment_status": "TREATING"}
+
+
+def test_diagnoses_keep_details_and_revive_hidden(call):
+    code, body = put_diag(call, HTN_FULL, {"custom_name": "통풍"})
+    assert code == 200
+    htn, gout = body["items"]
+    assert htn["name"] == "고혈압" and htn["complete"] is True and htn["hospital_unknown"] is False
+    assert gout["name"] == "통풍" and gout["disease_code"] is None and gout["complete"] is False
+
+    # 01-05에서 병만 다시 보내도 01-06 내용이 남고, 빠진 병은 숨겨진다
+    assert put_diag(call, {"id": htn["id"], "disease_code": "HTN"})[1]["items"] == [htn]
+    # 다시 고르면 id 없이 와도 숨긴 기록을 되살린다(직접 입력은 공백을 무시하고 비교)
+    body = put_diag(call, {"disease_code": "HTN"}, {"custom_name": "통 풍"})[1]
+    assert [i["id"] for i in body["items"]] == [htn["id"], gout["id"]] and body["items"][0] == htn
+
+    assert call("PUT", "/intake/diagnoses", SKIP) == (200, body)
+    assert call("PUT", "/intake/diagnoses", NO) == (200, NO)
+    assert put_diag(call, {"disease_code": "HTN"})[1]["items"] == [htn]
+
+
+def test_hospital_name_and_unknown_replace_each_other(call):
+    item = put_diag(call, HTN_FULL)[1]["items"][0]
+    item = put_diag(call, {"id": item["id"], "hospital_unknown": True, "hospital_name": "무시됨"})[1]["items"][0]
+    assert item["hospital_unknown"] is True and item["hospital_name"] is None and item["complete"] is True
+    item = put_diag(call, {"id": item["id"], "hospital_name": "새병원"})[1]["items"][0]
+    assert item["hospital_unknown"] is False and item["hospital_name"] == "새병원"
+
+
+@pytest.mark.parametrize("items", [
+    [{"disease_code": "NOPE"}], [{}], [{"disease_code": "HTN", "custom_name": "고혈압"}],
+    [{"disease_code": "HTN"}, {"disease_code": "HTN"}], [{"custom_name": "통풍"}, {"custom_name": "통 풍"}],
+])
+def test_rejects_bad_diagnoses(call, items):
+    code, body = put_diag(call, *items)
+    assert code == 400 and body["code"] == "VALIDATION_FAILED"
+    assert call("GET", "/intake/diagnoses")[1] == {"answer": None, "items": []}
+
+
+def test_diagnosis_id_rules(client, call):
+    htn, gout = put_diag(call, {"disease_code": "HTN"}, {"custom_name": "통품"})[1]["items"]
+    assert put_diag(call, {"id": htn["id"], "disease_code": "DM"})[0] == 400
+    assert put_diag(call, {"id": htn["id"]}, {"disease_code": "HTN"})[0] == 400  # 같은 기록을 두 번 가리킴
+    assert put_diag(call, {"id": gout["id"], "custom_name": "통풍"})[1]["items"][0]["name"] == "통풍"
+    assert put_diag(new_caller(client), {"id": htn["id"], "disease_code": "HTN"})[0] == 404

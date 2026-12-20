@@ -7,6 +7,8 @@ from app.schemas.intake import (
     Admission,
     Answer,
     AnswerIn,
+    Diagnosis,
+    DiagnosisIn,
     Disease,
     DrugReaction,
     Implant,
@@ -89,3 +91,20 @@ def get_implants(auth: AuthClaims) -> Answer[Implant]:
 @router.put("/intake/implants", response_model=Answer[Implant], summary="몸 안의 의료기구 저장 (01-10)")
 def put_implants(body: AnswerIn[Implant], auth: AuthClaims) -> Answer[Implant]:
     return _put(auth, intake.IMPLANTS, body)
+
+
+@router.get("/intake/diagnoses", response_model=Answer[Diagnosis], summary="진단받은 병 (01-05, 01-06)")
+def get_diagnoses(auth: AuthClaims) -> Answer[Diagnosis]:
+    user_id, session_id = auth
+    with user_transaction(user_id, session_id) as conn:
+        check_session(conn, session_id)
+        return intake.get_diagnoses(conn, user_id)
+
+
+@router.put("/intake/diagnoses", response_model=Answer[Diagnosis], summary="진단받은 병 저장 (01-05, 01-06)")
+def put_diagnoses(body: AnswerIn[DiagnosisIn], auth: AuthClaims) -> Answer[Diagnosis]:
+    user_id, session_id = auth
+    with user_transaction(user_id, session_id) as conn:
+        check_session(conn, session_id)
+        intake.save_diagnoses(conn, user_id, body)
+        return intake.get_diagnoses(conn, user_id)

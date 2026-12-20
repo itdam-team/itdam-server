@@ -11,6 +11,8 @@ from app.schemas.intake import (
     Admission,
     Answer,
     AnswerIn,
+    Diagnosis,
+    DiagnosisIn,
     DrugReaction,
     Implant,
     IntakeItemStatus,
@@ -138,3 +140,66 @@ def _write(conn: psycopg.Connection, user_id: int, table: str, row: dict | None,
         conn.execute(sql.SQL("UPDATE {} SET {}, updated_at = now() WHERE id = %s").format(
             name, sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(c)) for c in changed)),
             [*changed.values(), row["id"]])
+
+
+def get_diagnoses(conn: psycopg.Connection, user_id: int) -> Answer[Diagnosis]:
+    names = _disease_names(conn)
+    items = []
+    for r in _rows(conn, user_id, "user_diagnoses"):
+        if r["deleted_at"] is None:
+            complete = bool(r["period_type"] and (r["hospital_name"] or r["hospital_unknown"]) and r["treatment_status"])
+            items.append(Diagnosis(**_with_period(r), name=names.get(r["disease_code"]) or r["custom_name"],
+                                   complete=complete))
+    return Answer[Diagnosis](answer=_answer(conn, user_id, "DIAGNOSIS"), items=items)
+
+
+def save_diagnoses(conn: psycopg.Connection, user_id: int, body: AnswerIn[DiagnosisIn]) -> None:
+    if not _save_answer(conn, user_id, "DIAGNOSIS", body):
+        return
+    items = body.items if body.answer == "YES" else []
+    names = _disease_names(conn)
+    rows = {r["id"]: r for r in _rows(conn, user_id, "user_diagnoses")}  # 숨긴 기록 포함
+    matched = [_match_diagnosis(i, item, rows, names) for i, item in enumerate(items)]
+    _check_ids([r["id"] for r in matched if r], rows)
+    new = [item.disease_code or _same_name(item.custom_name) for item, row in zip(items, matched) if row is None]
+    if len(set(new)) != len(new):
+        raise ApiError(400, "VALIDATION_FAILED", "같은 병이 두 번 옴", fields={"items": "duplicate"})
+
+    conn.execute("""UPDATE app.user_diagnoses SET deleted_at = now(), updated_at = now()
+                    WHERE user_id = %s AND deleted_at IS NULL AND id <> ALL(%s)""",
+                 (user_id, [r["id"] for r in matched if r]))
+    for item, row in zip(items, matched):
+        cols = {c: v for c, v in _columns(item).items() if v is not None or c not in ("disease_code", "custom_name")}
+        # DB 규칙: "병원을 몰라요"와 병원 이름은 함께 있을 수 없다.
+        if cols.get("hospital_unknown"):
+            cols["hospital_name"] = None
+        elif cols.get("hospital_name"):
+            cols["hospital_unknown"] = False
+        _write(conn, user_id, "user_diagnoses", row, cols | {"deleted_at": None})
+
+
+def _disease_names(conn: psycopg.Connection) -> dict[str, str]:
+    return dict(conn.execute("SELECT code, name_ko FROM ref.disease_master").fetchall())
+
+
+def _same_name(name: str) -> str:
+    return "".join(name.split())
+
+
+def _match_diagnosis(i: int, item: DiagnosisIn, rows: dict[int, dict], names: dict[str, str]) -> dict | None:
+    """이 항목이 가리키는 기존 기록. id가 없으면 같은 병의 기록(숨긴 것 포함)을 되살려 쓴다(R3)."""
+    if item.disease_code is not None and item.disease_code not in names:
+        raise ApiError(400, "VALIDATION_FAILED", "없는 병 코드", fields={f"items.{i}.disease_code": "unknown"})
+    if item.id is not None:
+        _check_ids([item.id], rows)
+        row = rows[item.id]
+        # 다른 병으로 바꾸면 이전 병의 시기·병원이 남으므로 막는다. 직접 입력한 이름은 고칠 수 있다.
+        if (item.disease_code or row["disease_code"]) != row["disease_code"] or (item.custom_name and row["disease_code"]):
+            raise ApiError(400, "VALIDATION_FAILED", "기존 기록의 병은 바꿀 수 없음", fields={f"items.{i}.id": "disease_mismatch"})
+        return row
+    if item.disease_code is not None:
+        same = [r for r in rows.values() if r["disease_code"] == item.disease_code]
+    else:
+        same = [r for r in rows.values()
+                if r["disease_code"] is None and _same_name(r["custom_name"]) == _same_name(item.custom_name)]
+    return min(same, key=lambda r: r["deleted_at"] is not None, default=None)
