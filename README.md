@@ -38,6 +38,15 @@ pytest
 로그인 흐름 통합 테스트(`tests/test_auth_db.py`)는 `TEST_DATABASE_URL`이 있을 때만 돕니다.
 테스트용 사용자를 실제로 만들기 때문에 **로컬 테스트 DB 주소만** 넣고, Supabase 운영 DB 주소는 넣지 않습니다.
 
+로컬 테스트 DB(Docker Desktop 필요)는 이렇게 만들고 테스트합니다:
+
+```powershell
+docker run -d --name itdam-test-db -e POSTGRES_PASSWORD=local -p 127.0.0.1:54329:5432 -v "${PWD}/sql:/sql:ro" postgres:17-alpine
+docker exec itdam-test-db psql -U postgres -f /sql/check/setup_local.sql
+$env:TEST_DATABASE_URL = "postgresql://itdam_api:local@127.0.0.1:54329/postgres"
+pytest
+```
+
 ## 지금 있는 API
 
 | 메서드 | 경로 | 내용 |
@@ -47,6 +56,9 @@ pytest
 | POST | `/auth/refresh` | 리프레시 토큰 교체, 30초 동시 갱신 유예, 재사용 감지 (`sec.rotate_session`) |
 | POST | `/auth/logout` | 이 기기 세션 폐기, 푸시 토큰 삭제 |
 | GET | `/me` | 가입 단계·기본 정보 |
+| PUT | `/me/profile` | 기본 정보 저장, 가입 완료 |
+| GET | `/consent-docs` | 동의 문서 현재 버전 (로그인 없음) |
+| GET · POST | `/me/consents` | 현재 동의 조회 · 동의 저장 |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
