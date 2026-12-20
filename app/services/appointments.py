@@ -70,7 +70,8 @@ def create(conn: psycopg.Connection, user_id: int, body: AppointmentIn) -> int:
 
 def update(conn: psycopg.Connection, user_id: int, appt_id: int, body: AppointmentIn) -> None:
     old = _lock(conn, user_id, appt_id)
-    _not_past(body.appt_date, "appt_date")
+    if body.appt_date != old["appt_date"]:  # 지난 진료도 날짜를 그대로 두면 다른 칸은 고칠 수 있다
+        _not_past(body.appt_date, "appt_date")
     custom = body.custom_disease_name if body.disease_choice == "OTHER" else None
     conn.execute(
         """UPDATE app.appointments SET kind = %s, hospital_text = %s, appt_date = %s, appt_time = %s, disease_choice = %s,

@@ -1,6 +1,9 @@
 """약 묶음 통합 테스트. 로컬 테스트 DB에서만 돌린다(test_auth_db.py 참고)."""
+import http.client
 import io
 import json
+import threading
+import time
 from datetime import timedelta
 
 import pytest
@@ -9,7 +12,8 @@ from psycopg.types.json import Jsonb
 from app.core.config import get_settings
 from app.core.kst import today_kst
 from app.db.session import user_transaction
-from app.services import drugs
+from app.schemas.medication import BundleUpdateIn
+from app.services import drugs, medications
 from tests.test_auth_db import client, pytestmark  # noqa: F401
 from tests.test_intake_db import call, new_caller  # noqa: F401
 
@@ -103,6 +107,27 @@ def test_delete_and_current_meds_confirmation(call):
     assert call("GET", "/intake/current-meds")[1] == {"answer": "DONT_KNOW", "bundles": []}
 
 
+def test_delete_waits_for_edit_instead_of_deadlocking(call):
+    b = create(call, med())
+    body = BundleUpdateIn(**edit(b, med(id=b["medications"][0]["id"]), name="새 이름"))
+    result = []
+    thread = threading.Thread(target=lambda: result.append(call("DELETE", f"/med-bundles/{b['id']}")))
+    with user_transaction(*call.ids) as conn:
+        conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE", (call.ids[0],))
+        thread.start()
+        time.sleep(0.5)  # 삭제 요청이 잠금을 기다리는 지점까지 가게 둔다
+        medications.update_bundle(conn, call.ids[0], b["id"], body)
+    thread.join()
+    assert result == [(204, None)]
+
+
+def test_text_the_db_cannot_store_is_400(call):
+    for bad in ("a\u0000b", "a\ud800b"):
+        code, body = call("POST", "/med-bundles", bundle(med(bad)))
+        assert code == 400 and body["code"] == "VALIDATION_FAILED"
+    assert call("GET", "/med-bundles")[1] == []
+
+
 def test_other_users_bundle_is_404(client, call):
     b = create(call, med())
     other = new_caller(client)
@@ -168,3 +193,8 @@ def test_drug_search_and_image(call, monkeypatch):
     fake_api(monkeypatch, {"error": "x"})
     assert call("GET", "/drug-search?q=가바")[1]["code"] == "SERVICE_UNAVAILABLE"
     assert create(call, med(mfds_item_seq="9"))["medications"][0]["image_url"] is None
+
+    def cut_off(url, timeout):
+        raise http.client.IncompleteRead(b"")
+    monkeypatch.setattr(drugs.urllib.request, "urlopen", cut_off)
+    assert call("GET", "/drug-search?q=가바")[0] == 503

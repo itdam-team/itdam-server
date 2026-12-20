@@ -1,4 +1,5 @@
 """식약처 '의약품 낱알식별 정보' 공개 API(공공데이터포털). 검색어는 로그에 남기지 않는다."""
+import http.client
 import json
 import urllib.parse
 import urllib.request
@@ -33,7 +34,7 @@ def _fetch(**params) -> list[DrugCandidate]:
             items = json.load(res)["body"].get("items") or []
         return [DrugCandidate(mfds_item_seq=str(i["ITEM_SEQ"]), name=i["ITEM_NAME"], image_url=_https(i.get("ITEM_IMAGE")))
                 for i in items]
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
         raise ApiError(503, "SERVICE_UNAVAILABLE", "식약처 공개 API 오류") from None
 
 

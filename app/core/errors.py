@@ -1,6 +1,7 @@
 """명세 A1 에러 형식: {"code", "message", "fields"?, "details"?}"""
 import logging
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -38,6 +39,13 @@ def install(app: FastAPI) -> None:
             loc = [str(p) for p in e.get("loc", ()) if p not in ("body", "query", "path")]
             fields[".".join(loc) or "body"] = e.get("type", "invalid")
         return JSONResponse(_body("VALIDATION_FAILED", "입력 형식 오류", fields=fields), status_code=400)
+
+    # DB에 넣을 수 없는 값(NUL, 짝 없는 서로게이트 등). 트랜잭션은 이미 되돌려졌다.
+    @app.exception_handler(psycopg.DataError)
+    @app.exception_handler(UnicodeEncodeError)
+    async def unstorable_value(_: Request, exc: Exception):
+        log.warning("unstorable value: %s", type(exc).__name__)
+        return JSONResponse(_body("VALIDATION_FAILED", "저장할 수 없는 값"), status_code=400)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(_: Request, exc: StarletteHTTPException):

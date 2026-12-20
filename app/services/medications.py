@@ -86,6 +86,7 @@ def update_bundle(conn: psycopg.Connection, user_id: int, bundle_id: int, body: 
 
 def delete_bundles(conn: psycopg.Connection, user_id: int, bundle_id: int | None = None) -> int:
     """오늘부터 안 보이게 한다. 어제까지의 기록은 남는다. bundle_id가 없으면 전부. 지운 개수를 돌려준다."""
+    rows.lock_user(conn, user_id)  # 다른 저장과 같은 순서로 잠가야 교착이 없다
     return conn.execute(
         """UPDATE app.med_bundles SET deleted_on = %s, updated_at = now()
            WHERE user_id = %s AND deleted_on IS NULL AND (%s::bigint IS NULL OR id = %s)""",

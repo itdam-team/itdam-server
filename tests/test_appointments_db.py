@@ -80,8 +80,16 @@ def test_vitals_follow_disease(call):
     assert call("PUT", f"{path}/vitals/glucose", sugar) == (200, sugar)
     assert call("GET", path)[1]["vitals"]["glucose"] == sugar
     assert call("PUT", path, appt())[1]["vitals"]["bp"]["systolic"] == 128  # 되돌리면 다시 보임
-    for bad in ({"systolic": 10}, {"measured_at": "2026-11-22T13:50:00"}):
+    for bad in ({"systolic": 10}, {"measured_at": "2026-11-22T13:50:00"},
+                {"measured_at": "9999-12-31T23:59:59Z"}, {"measured_at": "0001-01-01T00:00:00+09:00"}):
         assert call("PUT", f"{path}/vitals/bp", bp | bad)[0] == 400
+
+
+def test_past_appointment_can_be_corrected_but_not_moved_to_past(call):
+    path = f"/appointments/{create(call)['id']}"
+    move_to_past(call, path.rsplit("/", 1)[1])
+    assert call("PUT", path, appt(-3, hospital_text="다른내과"))[1]["hospital_text"] == "다른내과"
+    assert call("PUT", path, appt(-2))[1]["code"] == "PAST_DATE"
 
 
 def test_custom_disease_only_for_other(call):
