@@ -68,6 +68,8 @@ pytest
 | PUT | `/medications/{id}` | 약 하나 수정 |
 | GET · PUT | `/intake/current-meds` | 지금 먹는 약 답 |
 | GET | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요) |
+| GET | `/doses`, `/doses/progress` | 날짜별 약과 체크 · 기간 진행도 |
+| PUT | `/doses/checks` | 복약 체크 저장·취소 |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
