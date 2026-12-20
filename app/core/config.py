@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     google_client_ids: str = ""
     kakao_app_id: str = ""
 
+    # 약 이름 검색(공공데이터포털 의약품 낱알식별 정보, 일반 인증키 Decoding)
+    mfds_api_key: str = ""
+
     # 키 없이 테스트할 때만 켠다. production에서는 켜도 무시한다
     dev_login: bool = False
 
