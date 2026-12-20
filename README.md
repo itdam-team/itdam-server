@@ -64,6 +64,10 @@ pytest
 | PUT | `/push-tokens` | 이 기기의 푸시 토큰 등록·갱신 (`sec.register_push_token`) |
 | GET | `/diseases`, `/intake` | 병명 목록 · 문진 4개 항목 상태 |
 | GET · PUT | `/intake/{diagnoses\|drug-reactions\|surgeries\|admissions\|implants}` | 문진 답과 기록 |
+| GET · POST · PUT · DELETE | `/med-bundles`, `/med-bundles/{id}` | 약 묶음 등록·조회·수정·삭제 |
+| PUT | `/medications/{id}` | 약 하나 수정 |
+| GET · PUT | `/intake/current-meds` | 지금 먹는 약 답 |
+| GET | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요) |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
