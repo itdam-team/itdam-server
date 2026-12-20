@@ -62,6 +62,8 @@ pytest
 | GET | `/consent-docs` | 동의 문서 현재 버전 (로그인 없음) |
 | GET · POST | `/me/consents` | 현재 동의 조회 · 동의 저장 |
 | PUT | `/push-tokens` | 이 기기의 푸시 토큰 등록·갱신 (`sec.register_push_token`) |
+| GET | `/diseases`, `/intake` | 병명 목록 · 문진 4개 항목 상태 |
+| GET · PUT | `/intake/{diagnoses\|drug-reactions\|surgeries\|admissions\|implants}` | 문진 답과 기록 |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
