@@ -83,6 +83,23 @@ docs/              인수인계 문서, API 명세 openapi.yaml · DB 명세서 
 tests/
 ```
 
+## Git 규칙
+
+`main`에 push하면 실제 서버에 바로 배포됩니다. **`main`과 `develop`에 직접 push하지 않고 PR로만 합칩니다.**
+
+1. 최신 `develop`에서 브랜치를 만듭니다: `종류/작업이름` (예: `feat/push-tokens`)
+2. `develop`으로 PR을 올리고, 테스트가 통과하면 **Create a merge commit**으로 머지합니다.
+3. 배포할 때만 `develop` → `main`으로 PR을 올립니다.
+
+커밋 메시지는 `종류: 한국어 설명`으로 씁니다. 브랜치와 같은 종류를 씁니다.
+
+| 종류 | 쓰는 때 | 예 |
+|---|---|---|
+| `feat` | 기능 추가·변경 | `feat: 푸시 토큰 등록 API 추가` |
+| `fix` | 버그 수정 | `fix: 가입 완료한 사용자의 탈퇴 오류 수정` |
+| `docs` | 문서만 수정 | `docs: README에 Git 규칙 추가` |
+| `chore` | 설정, 패키지, 테스트 등 그 밖의 작업 | `chore: PR 자동 테스트 설정` |
+
 ## 배포 (Vercel)
 
 저장소를 Vercel에 연결하면 `requirements.txt`와 `.python-version`(3.12)을 보고 자동으로 빌드합니다.
