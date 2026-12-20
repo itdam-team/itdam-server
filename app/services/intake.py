@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel
 
 from app.core.errors import ApiError
+from app.db import rows
 from app.schemas.intake import (
     Admission,
     Answer,
@@ -56,7 +57,7 @@ IMPLANTS = ListQuestion("IMPLANT", "implants", Implant)
 
 
 def get_list(conn: psycopg.Connection, user_id: int, q: ListQuestion) -> Answer:
-    return Answer[q.item](answer=_answer(conn, user_id, q.question),
+    return Answer[q.item](answer=get_answer(conn, user_id, q.question),
                           items=[q.item(**_with_period(r)) for r in _rows(conn, user_id, q.table)])
 
 
@@ -64,33 +65,37 @@ def save_list(conn: psycopg.Connection, user_id: int, q: ListQuestion, body: Ans
     if not _save_answer(conn, user_id, q.question, body, q.skip_next):
         return
     items = body.items if body.answer == "YES" else []
-    rows = {r["id"]: r for r in _rows(conn, user_id, q.table)}
+    saved = {r["id"]: r for r in _rows(conn, user_id, q.table)}
     ids = [i.id for i in items if i.id is not None]
-    _check_ids(ids, rows)
+    rows.check_ids(ids, saved)
     conn.execute(sql.SQL("DELETE FROM {} WHERE user_id = %s AND id <> ALL(%s)").format(sql.Identifier("app", q.table)),
                  (user_id, ids))
     for item in items:
-        _write(conn, user_id, q.table, rows.get(item.id), _columns(item))
+        _write(conn, user_id, q.table, saved.get(item.id), _columns(item))
 
 
-def _answer(conn: psycopg.Connection, user_id: int, question: str) -> str | None:
+def get_answer(conn: psycopg.Connection, user_id: int, question: str) -> str | None:
     row = conn.execute("SELECT answer FROM app.intake_answers WHERE user_id = %s AND question = %s",
                        (user_id, question)).fetchone()
     return row and row[0]
 
 
-def _save_answer(conn: psycopg.Connection, user_id: int, question: str, body: AnswerIn,
-                 skip_next: tuple[str, ...] = ()) -> bool:
-    """답을 저장하고, 하위 기록도 고쳐야 하면 True. SKIPPED는 YES를 덮지 않고 기록도 건드리지 않는다(R4)."""
-    if body.answer == "YES" and not body.items:
-        raise ApiError(400, "VALIDATION_FAILED", "YES인데 항목이 없음", fields={"items": "required"})
-    # 같은 사용자의 동시 저장이 서로의 목록을 덮지 않도록 잠근다.
-    conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE", (user_id,))
+def set_answer(conn: psycopg.Connection, user_id: int, question: str, answer: str) -> None:
+    """SKIPPED는 이미 YES인 답을 바꾸지 않는다(R4)."""
     conn.execute(
         """INSERT INTO app.intake_answers AS a (user_id, question, answer) VALUES (%s, %s, %s)
            ON CONFLICT (user_id, question) DO UPDATE SET answer = EXCLUDED.answer, answered_at = now()
            WHERE a.answer <> EXCLUDED.answer AND NOT (a.answer = 'YES' AND EXCLUDED.answer = 'SKIPPED')""",
-        (user_id, question, body.answer))
+        (user_id, question, answer))
+
+
+def _save_answer(conn: psycopg.Connection, user_id: int, question: str, body: AnswerIn,
+                 skip_next: tuple[str, ...] = ()) -> bool:
+    """답을 저장하고, 하위 기록도 고쳐야 하면 True. SKIPPED는 기록을 건드리지 않는다(R4)."""
+    if body.answer == "YES" and not body.items:
+        raise ApiError(400, "VALIDATION_FAILED", "YES인데 항목이 없음", fields={"items": "required"})
+    rows.lock_user(conn, user_id)
+    set_answer(conn, user_id, question, body.answer)
     if body.answer != "SKIPPED":
         return True
     for q in skip_next:
@@ -103,13 +108,6 @@ def _rows(conn: psycopg.Connection, user_id: int, table: str) -> list[dict]:
     return conn.cursor(row_factory=dict_row).execute(
         sql.SQL("SELECT * FROM {} WHERE user_id = %s ORDER BY id").format(sql.Identifier("app", table)),
         (user_id,)).fetchall()
-
-
-def _check_ids(ids: list[int], rows: dict[int, dict]) -> None:
-    if len(set(ids)) != len(ids):
-        raise ApiError(400, "VALIDATION_FAILED", "같은 항목이 두 번 옴", fields={"items": "duplicate"})
-    if not set(ids) <= rows.keys():
-        raise ApiError(404, "NOT_FOUND", "없거나 본인 기록이 아닌 항목 id")
 
 
 def _with_period(row: dict) -> dict:
@@ -127,19 +125,10 @@ def _columns(item: BaseModel) -> dict:
 
 
 def _write(conn: psycopg.Connection, user_id: int, table: str, row: dict | None, cols: dict) -> None:
-    """row가 없으면 추가, 있으면 바뀐 칸만 수정. 그대로면 건강 카드의 마지막 수정일이 바뀌지 않게 둔다."""
-    name = sql.Identifier("app", table)
     if row is None:
-        cols = {"user_id": user_id} | cols
-        conn.execute(sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
-            name, sql.SQL(", ").join(map(sql.Identifier, cols)), sql.SQL(", ").join(sql.Placeholder() * len(cols))),
-            list(cols.values()))
-        return
-    changed = {c: v for c, v in cols.items() if row[c] != v}
-    if changed:
-        conn.execute(sql.SQL("UPDATE {} SET {}, updated_at = now() WHERE id = %s").format(
-            name, sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(c)) for c in changed)),
-            [*changed.values(), row["id"]])
+        rows.insert(conn, user_id, table, cols)
+    else:
+        rows.update(conn, table, row, cols)
 
 
 def get_diagnoses(conn: psycopg.Connection, user_id: int) -> Answer[Diagnosis]:
@@ -150,7 +139,7 @@ def get_diagnoses(conn: psycopg.Connection, user_id: int) -> Answer[Diagnosis]:
             complete = bool(r["period_type"] and (r["hospital_name"] or r["hospital_unknown"]) and r["treatment_status"])
             items.append(Diagnosis(**_with_period(r), name=names.get(r["disease_code"]) or r["custom_name"],
                                    complete=complete))
-    return Answer[Diagnosis](answer=_answer(conn, user_id, "DIAGNOSIS"), items=items)
+    return Answer[Diagnosis](answer=get_answer(conn, user_id, "DIAGNOSIS"), items=items)
 
 
 def save_diagnoses(conn: psycopg.Connection, user_id: int, body: AnswerIn[DiagnosisIn]) -> None:
@@ -158,9 +147,9 @@ def save_diagnoses(conn: psycopg.Connection, user_id: int, body: AnswerIn[Diagno
         return
     items = body.items if body.answer == "YES" else []
     names = _disease_names(conn)
-    rows = {r["id"]: r for r in _rows(conn, user_id, "user_diagnoses")}  # 숨긴 기록 포함
-    matched = [_match_diagnosis(i, item, rows, names) for i, item in enumerate(items)]
-    _check_ids([r["id"] for r in matched if r], rows)
+    saved = {r["id"]: r for r in _rows(conn, user_id, "user_diagnoses")}  # 숨긴 기록 포함
+    matched = [_match_diagnosis(i, item, saved, names) for i, item in enumerate(items)]
+    rows.check_ids([r["id"] for r in matched if r], saved)
     new = [item.disease_code or _same_name(item.custom_name) for item, row in zip(items, matched) if row is None]
     if len(set(new)) != len(new):
         raise ApiError(400, "VALIDATION_FAILED", "같은 병이 두 번 옴", fields={"items": "duplicate"})
@@ -186,20 +175,20 @@ def _same_name(name: str) -> str:
     return "".join(name.split())
 
 
-def _match_diagnosis(i: int, item: DiagnosisIn, rows: dict[int, dict], names: dict[str, str]) -> dict | None:
+def _match_diagnosis(i: int, item: DiagnosisIn, saved: dict[int, dict], names: dict[str, str]) -> dict | None:
     """이 항목이 가리키는 기존 기록. id가 없으면 같은 병의 기록(숨긴 것 포함)을 되살려 쓴다(R3)."""
     if item.disease_code is not None and item.disease_code not in names:
         raise ApiError(400, "VALIDATION_FAILED", "없는 병 코드", fields={f"items.{i}.disease_code": "unknown"})
     if item.id is not None:
-        _check_ids([item.id], rows)
-        row = rows[item.id]
+        rows.check_ids([item.id], saved)
+        row = saved[item.id]
         # 다른 병으로 바꾸면 이전 병의 시기·병원이 남으므로 막는다. 직접 입력한 이름은 고칠 수 있다.
         if (item.disease_code or row["disease_code"]) != row["disease_code"] or (item.custom_name and row["disease_code"]):
             raise ApiError(400, "VALIDATION_FAILED", "기존 기록의 병은 바꿀 수 없음", fields={f"items.{i}.id": "disease_mismatch"})
         return row
     if item.disease_code is not None:
-        same = [r for r in rows.values() if r["disease_code"] == item.disease_code]
+        same = [r for r in saved.values() if r["disease_code"] == item.disease_code]
     else:
-        same = [r for r in rows.values()
+        same = [r for r in saved.values()
                 if r["disease_code"] is None and _same_name(r["custom_name"]) == _same_name(item.custom_name)]
     return min(same, key=lambda r: r["deleted_at"] is not None, default=None)

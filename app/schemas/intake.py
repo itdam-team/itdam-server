@@ -1,8 +1,9 @@
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, StringConstraints, model_serializer, model_validator
+from pydantic import BaseModel, Field, model_serializer, model_validator
 
 from app.core.kst import today_kst
+from app.schemas.common import blank_to_null, text
 
 IntakeItem = Literal["DIAGNOSIS", "DRUG_REACTION", "SURGERY_ADMISSION", "CURRENT_MEDS"]
 
@@ -24,14 +25,6 @@ class IntakeOverview(BaseModel):
     next_unanswered: IntakeItem | None
 
 
-def _text(max_length: int) -> StringConstraints:
-    # 적은 문장은 그대로 저장하되 공백만 있는 값은 막는다.
-    return StringConstraints(min_length=1, max_length=max_length, pattern=r"\S")
-
-
-_blank_to_null = AfterValidator(lambda v: v if v and v.strip() else None)
-
-
 class Period(BaseModel):
     type: Literal["YEAR", "WITHIN_5Y", "Y5_TO_10", "OVER_10Y", "UNKNOWN"]
     year: int | None = Field(default=None, ge=1900)
@@ -51,28 +44,28 @@ class Period(BaseModel):
 
 class DrugReaction(BaseModel):
     id: int | None = None
-    drug_name: Annotated[str | None, Field(max_length=100), _blank_to_null] = None
-    symptom: Annotated[str, _text(500)]
+    drug_name: Annotated[str | None, Field(max_length=100), blank_to_null] = None
+    symptom: Annotated[str, text(500)]
 
 
 class Surgery(BaseModel):
     id: int | None = None
-    name: Annotated[str, _text(100)]
+    name: Annotated[str, text(100)]
     period: Period | None = None
 
 
 class Admission(BaseModel):
     id: int | None = None
-    reason: Annotated[str, _text(200)]
+    reason: Annotated[str, text(200)]
     period: Period | None = None
-    hospital_name: Annotated[str | None, Field(max_length=100), _blank_to_null] = None
+    hospital_name: Annotated[str | None, Field(max_length=100), blank_to_null] = None
 
 
 class Implant(BaseModel):
     id: int | None = None
-    device_type: Annotated[str, _text(50)]
+    device_type: Annotated[str, text(50)]
     period: Period | None = None
-    note: Annotated[str | None, Field(max_length=200), _blank_to_null] = None
+    note: Annotated[str | None, Field(max_length=200), blank_to_null] = None
 
 
 class AnswerIn[T](BaseModel):
@@ -91,9 +84,9 @@ TreatmentStatus = Literal["TREATING", "NOT_TREATING", "UNKNOWN"]
 class DiagnosisIn(BaseModel):
     id: int | None = None
     disease_code: str | None = None
-    custom_name: Annotated[str, _text(50)] | None = None
+    custom_name: Annotated[str, text(50)] | None = None
     period: Period | None = None
-    hospital_name: Annotated[str | None, Field(max_length=100), _blank_to_null] = None
+    hospital_name: Annotated[str | None, Field(max_length=100), blank_to_null] = None
     hospital_unknown: bool = False
     treatment_status: TreatmentStatus | None = None
 
