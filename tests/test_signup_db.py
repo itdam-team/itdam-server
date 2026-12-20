@@ -3,6 +3,8 @@ import uuid
 
 import pytest
 
+from app.core.security import decode_access_token
+from app.db.session import user_transaction
 from tests.test_auth_db import auth, client, login, pytestmark  # noqa: F401
 
 SIGNUP = [{"type": "AGE_OVER_14", "doc_version": "n/a"}] + [
@@ -67,3 +69,22 @@ def test_bad_consents_save_nothing(client, user, items, code):
 def test_doctor_view_alone_does_not_advance_signup(client, user):
     assert post(client, user, [DOCTOR]).status_code == 200
     assert client.get("/me", headers=user).json()["signup_step"] == "CONSENT"
+
+
+def test_withdraw_after_signup_deletes_everything(client, user):
+    post(client, user, SIGNUP)
+    client.put("/me/profile", headers=user, json=PROFILE)
+    ids = decode_access_token(user["Authorization"].removeprefix("Bearer "))
+    with user_transaction(*ids) as conn:
+        # 사진이 연결된 약 묶음: 탈퇴 때 ocr_job_id가 NULL로 '수정'되는 경로도 지나게 한다
+        job = conn.execute("INSERT INTO app.ocr_jobs (user_id, captured_on) VALUES (%s, current_date) RETURNING id",
+                           ids[:1]).fetchone()[0]
+        conn.execute("""INSERT INTO app.med_bundles (user_id, name, start_date, notify, source, ocr_job_id)
+                        VALUES (%s, '약', current_date, true, 'PHOTO', %s)""", (ids[0], job))
+
+    assert client.delete("/me", headers=user).status_code == 204
+    assert client.get("/me", headers=user).status_code == 401
+    with user_transaction(*ids) as conn:
+        for table in ("users WHERE id", "user_profiles WHERE user_id", "user_consents WHERE user_id",
+                      "ocr_jobs WHERE user_id", "med_bundles WHERE user_id"):
+            assert conn.execute(f"SELECT count(*) FROM app.{table} = %s", ids[:1]).fetchone()[0] == 0, table
