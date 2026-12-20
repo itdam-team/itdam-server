@@ -9,7 +9,7 @@
 
 | 항목 | 상태 |
 |---|---|
-| DB | Supabase(서울 리전, Data API 끔). SQL v0.6의 11-1~11-4 실행 완료. **11-5 인덱스는 아직 실행 안 함**. 로그인 역할 비밀번호는 itdam_api · itdam_web · itdam_worker 3개만 설정(itdam_migrator · itdam_backup은 비밀번호 없음) |
+| DB | Supabase(서울 리전, Data API 끔). SQL v0.6의 11-1~11-4 실행 완료. **11-5 인덱스 · 11-6 탈퇴 수정은 아직 실행 안 함**. 로그인 역할 비밀번호는 itdam_api · itdam_web · itdam_worker 3개만 설정(itdam_migrator · itdam_backup은 비밀번호 없음) |
 | 서버 | https://itdam-server.vercel.app · API 문서 [/docs](https://itdam-server.vercel.app/docs) · 연결 확인 `/health`, `/health/db`. Vercel 팀 It-dam(Hobby), 리전 icn1(`vercel.json`). 루트 `/`가 404인 것은 정상 |
 | API | 로그인 묶음 5개 배포(커밋 `01665ef`, 12/16): `POST /auth/{provider}/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /me`, `DELETE /me`. 명세의 나머지 52개는 미착수 |
 | 저장소 | `main`에 push하면 Vercel이 자동 배포. 안드로이드 앱은 별도 저장소 |
@@ -65,6 +65,7 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 | 3 | `11-3_event_trigger.sql` | postgres 그대로(SET ROLE 없이). 4보다 먼저 |
 | 4 | `11-4_security.sql` | 맨 위에 `SET ROLE itdam_owner;`. 마지막 권한 검사가 통과해야 성공 |
 | 5 | `11-5_indexes.sql` | 빠진 FK · 탈퇴용 인덱스 6개. 파일 안에 SET ROLE 포함. **Supabase 미실행** |
+| 6 | `11-6_fix_withdraw.sql` | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 SET ROLE 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 `sql/check/`의 두 파일은 로컬 PostgreSQL에서 psql로 돌리는 점검용입니다(운영 DB에서 돌리지 않음).
@@ -114,7 +115,7 @@ GitHub 이슈로도 올려 두었습니다(Issues 탭).
 
 1. 가입 흐름 마무리: `GET /consent-docs`, `GET · POST /me/consents`, `PUT /me/profile`. 앱이 로그인 바로 다음에 부르는 API입니다.
 2. `PUT /push-tokens` (`sec.register_push_token` 이미 있음)
-3. Supabase에 `11-5_indexes.sql` 실행
+3. Supabase에 `11-5_indexes.sql`, `11-6_fix_withdraw.sql` 실행
 4. `ref.consent_documents`에 실제 동의 문서(제목 · 주소 · 버전) 넣기
 5. 알림 cron 방식 결정. 복약 알림 대상 쿼리(`sec.due_medication_reminders`)가 지금은 전체 스캔이라 이때 같이 손보기
 6. 약 이름 검색 캐시: 명세는 메모리 · Redis 기준인데 Vercel은 요청 사이 메모리가 남지 않으므로, 필요하면 DB 표를 추가
