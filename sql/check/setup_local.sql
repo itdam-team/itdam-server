@@ -2,6 +2,7 @@
 \set ON_ERROR_STOP on
 \ir ../11-1_roles.sql
 ALTER ROLE itdam_api PASSWORD 'local';
+ALTER ROLE itdam_web PASSWORD 'local';
 SET ROLE itdam_owner;
 \ir ../11-2_tables.sql
 RESET ROLE;

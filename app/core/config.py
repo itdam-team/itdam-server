@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     google_client_ids: str = ""
     kakao_app_id: str = ""
 
+    # QR 웹 레포트. WEB_DATABASE_URL은 sec.public_card만 부를 수 있는 itdam_web 역할로 접속한다
+    web_database_url: str = ""
+    share_base_url: str = "https://itdam.example"
+    share_link_ttl_minutes: int = 10
+
     # 약 이름 검색(공공데이터포털 의약품 낱알식별 정보, 일반 인증키 Decoding)
     mfds_api_key: str = ""
 

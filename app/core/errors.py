@@ -11,9 +11,9 @@ log = logging.getLogger(__name__)
 
 class ApiError(Exception):
     def __init__(self, status: int, code: str, message: str, *, details: dict | None = None,
-                 fields: dict | None = None):
+                 fields: dict | None = None, headers: dict | None = None):
         self.status, self.code, self.message = status, code, message
-        self.details, self.fields = details, fields
+        self.details, self.fields, self.headers = details, fields, headers
 
 
 def _body(code: str, message: str, details: dict | None = None, fields: dict | None = None) -> dict:
@@ -28,7 +28,8 @@ def _body(code: str, message: str, details: dict | None = None, fields: dict | N
 def install(app: FastAPI) -> None:
     @app.exception_handler(ApiError)
     async def api_error(_: Request, exc: ApiError):
-        return JSONResponse(_body(exc.code, exc.message, exc.details, exc.fields), status_code=exc.status)
+        return JSONResponse(_body(exc.code, exc.message, exc.details, exc.fields), status_code=exc.status,
+                            headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):

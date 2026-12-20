@@ -1,11 +1,12 @@
 import psycopg
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from psycopg.rows import dict_row
 
 from app.api.deps import AuthClaims, check_session
 from app.core.errors import ApiError
 from app.db.session import connect, user_transaction
-from app.schemas.consent import Consent, ConsentDoc, ConsentsIn
+from app.schemas.consent import Consent, ConsentDoc, ConsentsIn, ConsentType
+from app.services import card, consents
 
 router = APIRouter(tags=["me"])
 
@@ -23,16 +24,6 @@ def _current_docs(conn: psycopg.Connection) -> list[ConsentDoc]:
     return [ConsentDoc(**r) for r in rows]
 
 
-def _current_consents(conn: psycopg.Connection, user_id: int) -> list[Consent]:
-    rows = conn.cursor(row_factory=dict_row).execute(
-        """SELECT DISTINCT ON (consent_type) consent_type AS type, doc_version, agreed_at
-           FROM app.user_consents WHERE user_id = %s AND withdrawn_at IS NULL
-           ORDER BY consent_type, agreed_at DESC""",
-        (user_id,),
-    ).fetchall()
-    return [Consent(**r) for r in rows]
-
-
 @router.get("/consent-docs", response_model=list[ConsentDoc], summary="동의 문서 현재 버전과 본문 주소")
 def get_consent_docs() -> list[ConsentDoc]:
     with connect() as conn:
@@ -44,7 +35,7 @@ def get_consents(auth: AuthClaims) -> list[Consent]:
     user_id, session_id = auth
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id, require_done=False)
-        return _current_consents(conn, user_id)
+        return consents.current(conn, user_id)
 
 
 @router.post("/me/consents", response_model=list[Consent], summary="동의 저장 (01-02, 05-03)")
@@ -68,7 +59,7 @@ def post_consents(body: ConsentsIn, auth: AuthClaims) -> list[Consent]:
 
         # 같은 사용자의 동시 요청이 동의를 두 번 넣지 않도록 잠근다.
         conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE", (user_id,))
-        agreed = {(c.type, c.doc_version) for c in _current_consents(conn, user_id)}
+        agreed = {(c.type, c.doc_version) for c in consents.current(conn, user_id)}
         for item in items.items():
             if item not in agreed:
                 conn.execute("INSERT INTO app.user_consents (user_id, consent_type, doc_version) VALUES (%s, %s, %s)",
@@ -76,4 +67,18 @@ def post_consents(body: ConsentsIn, auth: AuthClaims) -> list[Consent]:
         if signup:
             conn.execute("""UPDATE app.users SET signup_step = 'PROFILE', updated_at = now()
                             WHERE id = %s AND signup_step = 'CONSENT'""", (user_id,))
-        return _current_consents(conn, user_id)
+        return consents.current(conn, user_id)
+
+
+@router.delete("/me/consents/{type}", status_code=204, summary="동의 철회 (05-03)")
+def delete_consent(type: ConsentType, auth: AuthClaims) -> Response:
+    user_id, session_id = auth
+    with user_transaction(user_id, session_id) as conn:
+        check_session(conn, session_id)
+        if type != "DOCTOR_VIEW":
+            raise ApiError(400, "CONSENT_NOT_WITHDRAWABLE", "의료진 열람 동의만 철회할 수 있음")
+        conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE", (user_id,))
+        conn.execute("""UPDATE app.user_consents SET withdrawn_at = now()
+                        WHERE user_id = %s AND consent_type = %s AND withdrawn_at IS NULL""", (user_id, type))
+        card.revoke_links(conn, user_id)
+    return Response(status_code=204)
