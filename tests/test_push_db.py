@@ -41,8 +41,19 @@ def test_token_moves_to_latest_user_and_device(client):
     register(client, a, dev_a, token)
     assert register(client, b, dev_b, token).status_code == 204  # 같은 FCM 토큰이 다른 기기 행에 있음
     assert saved(a) == [] and saved(b) == [(dev_b, token)]
-    assert register(client, a, dev_b, token).status_code == 204  # 같은 기기에서 계정이 바뀜
-    assert saved(a) == [(dev_b, token)] and saved(b) == []
+    c = new_user(client, dev_b)  # 같은 기기에서 계정이 바뀜
+    assert register(client, c, dev_b, token).status_code == 204
+    assert saved(c) == [(dev_b, token)] and saved(b) == []
+
+
+def test_cannot_take_over_another_device(client):
+    dev_a, dev_b = str(uuid.uuid4()), str(uuid.uuid4())
+    victim, attacker = new_user(client, dev_a), new_user(client, dev_b)
+    token = str(uuid.uuid4())
+    register(client, victim, dev_a, token)
+    res = register(client, attacker, dev_a, str(uuid.uuid4()))
+    assert res.status_code == 400 and "device_id" in res.json()["fields"]
+    assert saved(victim) == [(dev_a, token)]
 
 
 @pytest.mark.parametrize("bad", [{"platform": "WEB"}, {"token": ""}, {"token": "x" * 4097}])
