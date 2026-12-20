@@ -9,6 +9,8 @@ RESET ROLE;
 SET ROLE itdam_owner;
 \ir ../11-4_security.sql
 \ir ../11-5_indexes.sql
+\ir ../11-6_fix_withdraw.sql
+SET ROLE itdam_owner;
 -- 지난 버전 · 현재 버전 · 아직 시행 전 버전
 INSERT INTO ref.consent_documents (consent_type, version, title, url, required, effective_at)
 SELECT t, v, t || ' 테스트 문서', 'https://example.com/' || t || '/' || v, t <> 'DOCTOR_VIEW', e

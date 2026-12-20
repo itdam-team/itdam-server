@@ -61,6 +61,9 @@ pytest
 | PUT | `/me/profile` | 기본 정보 저장, 가입 완료 |
 | GET | `/consent-docs` | 동의 문서 현재 버전 (로그인 없음) |
 | GET · POST | `/me/consents` | 현재 동의 조회 · 동의 저장 |
+| PUT | `/push-tokens` | 이 기기의 푸시 토큰 등록·갱신 (`sec.register_push_token`) |
+| GET | `/diseases`, `/intake` | 병명 목록 · 문진 4개 항목 상태 |
+| GET · PUT | `/intake/{diagnoses\|drug-reactions\|surgeries\|admissions\|implants}` | 문진 답과 기록 |
 | DELETE | `/me` | 회원탈퇴 (`sec.withdraw`) |
 
 에러 본문은 명세 A1 형식(`{"code", "message", "fields"?, "details"?}`)입니다.
@@ -78,7 +81,7 @@ app/
   api/routers/     엔드포인트 (기능별 파일)
   schemas/         요청·응답 모델 (Pydantic)
   services/        비즈니스 로직
-sql/               DB 세팅 SQL v0.6 (11-1~11-4는 Supabase에 적용됨, 11-5는 미실행. sql/README.md)
+sql/               DB 세팅 SQL v0.6 (11-1~11-4는 Supabase에 적용됨, 11-5 · 11-6은 미실행. sql/README.md)
 docs/              인수인계 문서, API 명세 openapi.yaml · DB 명세서 v0.3.1
 tests/
 ```
