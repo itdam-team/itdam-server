@@ -11,7 +11,7 @@
 |---|---|
 | DB | Supabase(서울 리전, Data API 끔). SQL v0.6의 11-1~11-4 실행 완료. **11-5 인덱스 · 11-6 탈퇴 수정은 아직 실행 안 함**. 로그인 역할 비밀번호는 itdam_api · itdam_web · itdam_worker 3개만 설정(itdam_migrator · itdam_backup은 비밀번호 없음) |
 | 서버 | https://itdam-server.vercel.app · API 문서 [/docs](https://itdam-server.vercel.app/docs) · 연결 확인 `/health`, `/health/db`. Vercel 팀 It-dam(Hobby), 리전 icn1(`vercel.json`). 루트 `/`가 404인 것은 정상 |
-| API | 로그인 묶음 5개 배포(커밋 `01665ef`, 12/16): `POST /auth/{provider}/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /me`, `DELETE /me`. 명세의 나머지 52개는 미착수 |
+| API | 로그인 묶음 5개 배포(커밋 `01665ef`, 12/16): `POST /auth/{provider}/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /me`, `DELETE /me`. 나머지 49개는 구현했지만 **아직 배포 전**이고, `/ocr-jobs` 3개는 미착수(7번) |
 | 저장소 | `main`에 push하면 Vercel이 자동 배포. 안드로이드 앱은 별도 저장소 |
 
 API별 진행 상황은 노션 '잇담 팀 홈 > API 개발현황' 표에서 관리합니다. 새 API를 배포하면 그 표의 상태 · 커밋 · 배포일을 바꿔 주세요.
@@ -45,6 +45,9 @@ uvicorn app.main:app --reload
 | `JWT_SECRET` | 액세스 토큰 서명 키, 32자 이상 무작위. 로컬과 production은 다른 값. 바꾸면 전원 재로그인 |
 | `GOOGLE_CLIENT_IDS` | 앱이 ID 토큰을 받을 때 쓰는 Google 웹 클라이언트 ID(여러 개면 쉼표). 아직 미확정(7번) |
 | `KAKAO_APP_ID` | 카카오 디벨로퍼스 앱 ID(숫자). 아직 미확정(7번) |
+| `WEB_DATABASE_URL` | 웹 레포트(QR)용. `DATABASE_URL`과 같은 주소에 사용자 이름만 `itdam_web.<project_ref>`, 비밀번호는 itdam_web의 것. 없으면 `/public/reports`가 503 |
+| `SHARE_BASE_URL` | QR이 여는 웹 페이지 주소. 뒤에 `/r/<토큰>`이 붙음. 도메인 미정(7번) |
+| `MFDS_API_KEY` | 공공데이터포털 '의약품 낱알식별 정보' 일반 인증키(Decoding). 없으면 `/drug-search`가 503 |
 | `DEV_LOGIN` | 키 없이 테스트할 때만 `true`. `provider_token`에 `dev:아무값`을 넣으면 그 값으로 로그인. production에서는 켜도 꺼짐 |
 | `TEST_DATABASE_URL` | 통합 테스트용 로컬 DB(선택) |
 
@@ -109,17 +112,26 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 - 토큰: 액세스 1시간, 리프레시 60일, 동시 갱신 유예 30초, 리프레시 재사용 감지 시 세션 폐기.
 - 에러 본문은 명세 A1 형식(`app/core/errors.py`의 `ApiError`)을 씁니다.
 
-## 6. 다음 작업 후보
+## 6. 다음 작업
 
-GitHub 이슈로도 올려 두었습니다(Issues 탭).
+### `main`에 배포하기 전에 꼭
 
-1. 가입 흐름 마무리: `GET /consent-docs`, `GET · POST /me/consents`, `PUT /me/profile`. 앱이 로그인 바로 다음에 부르는 API입니다.
-2. `PUT /push-tokens` (`sec.register_push_token` 이미 있음)
-3. Supabase에 `11-5_indexes.sql`, `11-6_fix_withdraw.sql` 실행
-4. `ref.consent_documents`에 실제 동의 문서(제목 · 주소 · 버전) 넣기
-5. 알림 cron 방식 결정. 복약 알림 대상 쿼리(`sec.due_medication_reminders`)가 지금은 전체 스캔이라 이때 같이 손보기
-6. 약 이름 검색 캐시: 명세는 메모리 · Redis 기준인데 Vercel은 요청 사이 메모리가 남지 않으므로, 필요하면 DB 표를 추가
+1. Supabase에 `11-5_indexes.sql`, `11-6_fix_withdraw.sql` 실행. 11-6이 없으면 가입을 끝낸 사용자가 탈퇴할 수 없습니다.
+2. `ref.consent_documents`에 실제 동의 문서(제목 · 주소 · 버전) 넣기. 없으면 아무도 가입을 끝낼 수 없습니다.
+3. Vercel에 `WEB_DATABASE_URL`, `SHARE_BASE_URL`, `MFDS_API_KEY` 넣기(3번).
+
+### 그다음
+
+1. `/ocr-jobs` 3개: OCR 엔진과 사진 저장소를 정한 뒤 구현. `POST /med-bundles`의 `source=PHOTO`는 OCR 결과가 있으면 동작합니다.
+2. 알림 보내기: cron 방식 결정. 지금은 알림 설정과 내역 조회만 있고 실제로 보내지 않습니다. 복약 알림 대상 쿼리(`sec.due_medication_reminders`)가 전체 스캔이라 이때 같이 손보기
+3. 탈퇴한 사용자의 카카오 연결 끊기와 만료 데이터 정리(`sec.purge_expired`) 배치
+4. 약 이름 검색 캐시: Vercel은 요청 사이 메모리가 남지 않으므로, 호출 한도에 걸리면 DB 표를 추가
 
 ## 7. 미해결
 
 - Google 웹 클라이언트 ID · 카카오 앱 ID를 안드로이드 쪽에 확인 중입니다. 이 값이 들어가기 전까지 운영 서버에서는 실제 소셜 로그인이 안 되고, 로컬에서 `DEV_LOGIN`으로만 테스트할 수 있습니다.
+- OCR 엔진: 외부 서비스를 쓰면 약봉투 사진이 그 회사로 넘어가므로 개인정보 처리방침에도 적어야 합니다.
+- 사진 저장소, 웹 레포트 도메인(`SHARE_BASE_URL`)이 정해지지 않았습니다.
+- 생년월일이 만 14세 미만인 가입을 서버에서 막을지 정해지지 않았습니다. 지금은 막지 않습니다.
+- 명세는 진료 요약에 저장한 다음 진료 날짜를 돌려주라고 하지만 `visit_summaries`에 날짜 칸이 없어, 연결된 일정이 없으면 `null`을 줍니다.
+- `/public/reports/{token}`의 토큰은 Vercel 접속 로그의 경로에 남습니다(10분 뒤 만료). 명세는 가리라고 합니다.
