@@ -1,4 +1,5 @@
 """문진 통합 테스트. 로컬 테스트 DB에서만 돌린다(test_auth_db.py 참고)."""
+import json
 import uuid
 
 import pytest
@@ -18,7 +19,9 @@ def new_caller(client):
     headers = auth(login(client, f"u-{uuid.uuid4()}", str(uuid.uuid4())))
 
     def call(method, path, body=None):
-        res = client.request(method, path, headers=headers, json=body)
+        # json=은 짝 없는 서로게이트를 못 보내므로 \uXXXX로 바꿔 보낸다
+        content = None if body is None else json.dumps(body)
+        res = client.request(method, path, headers=headers | {"Content-Type": "application/json"}, content=content)
         return res.status_code, res.json() if res.content else None
 
     call.ids = decode_access_token(headers["Authorization"].removeprefix("Bearer "))

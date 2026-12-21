@@ -1,9 +1,9 @@
-from datetime import date, time
+from datetime import date, datetime, time
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, Field
 
-from app.core.kst import KstDatetime
+from app.core.kst import KST, KstDatetime
 from app.schemas.common import CalendarDate, blank_to_null, text
 
 Kind = Literal["VISIT", "TEST"]
@@ -43,7 +43,7 @@ class Memo(BaseModel):
 class BloodPressureIn(BaseModel):
     systolic: int = Field(ge=40, le=300)
     diastolic: int = Field(ge=20, le=200)
-    measured_at: AwareDatetime
+    measured_at: AwareDatetime = Field(ge=datetime(1900, 1, 1, tzinfo=KST), lt=datetime(2101, 1, 1, tzinfo=KST))
 
 
 class BloodPressure(BaseModel):
