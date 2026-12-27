@@ -1,7 +1,7 @@
 from typing import Annotated
 
 import psycopg
-from fastapi import Depends
+from fastapi import Depends, Path
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.errors import ApiError
@@ -18,6 +18,7 @@ def bearer_claims(cred: Annotated[HTTPAuthorizationCredentials | None, Depends(b
 
 
 AuthClaims = Annotated[tuple[int, int], Depends(bearer_claims)]
+IdPath = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 
 def check_session(conn: psycopg.Connection, session_id: int, *, require_done: bool = True) -> str:

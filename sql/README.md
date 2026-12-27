@@ -11,6 +11,7 @@ API 명세 v0.3.1 · DB 명세 v0.3.1에 맞춘 판입니다. 노션의 11-1~11-
 | 3 | 11-3_event_trigger.sql | postgres 그대로(SET ROLE 없이). 4보다 먼저 |
 | 4 | 11-4_security.sql | 맨 위에 `SET ROLE itdam_owner;`. 마지막 "잇담 밖 역할에 권한이 있음" 검사가 통과해야 성공 |
 | 5 | 11-5_indexes.sql | 빠진 FK · 탈퇴용 인덱스 6개. 파일 안에 `SET ROLE` 포함. **Supabase 미실행(12/18 기준)** |
+| 6 | 11-6_fix_withdraw.sql | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 `SET ROLE` 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 원인을 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 
