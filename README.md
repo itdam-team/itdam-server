@@ -67,7 +67,7 @@ pytest
 | GET · POST · PUT · DELETE | `/med-bundles`, `/med-bundles/{id}` | 약 묶음 등록·조회·수정·삭제 |
 | PUT | `/medications/{id}` | 약 하나 수정 |
 | GET · PUT | `/intake/current-meds` | 지금 먹는 약 답 |
-| GET | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요) |
+| POST | `/drug-search` | 약 이름 검색 (`MFDS_API_KEY` 필요). 예전 GET은 검색어가 접속 로그에 남아 앱이 바꾸면 삭제 |
 | GET | `/doses`, `/doses/progress` | 날짜별 약과 체크 · 기간 진행도 |
 | PUT | `/doses/checks` | 복약 체크 저장·취소 |
 | GET · POST · PUT · DELETE | `/appointments`, `/appointments/{id}` | 진료 일정 |
@@ -125,4 +125,4 @@ tests/
 
 저장소를 Vercel에 연결하면 `requirements.txt`와 `.python-version`(3.12)을 보고 자동으로 빌드합니다.
 Vercel 프로젝트 설정의 Environment Variables에 `DATABASE_URL`, `APP_ENV=production`, `JWT_SECRET`(로컬과 다른 값),
-`GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`, `WEB_DATABASE_URL`, `SHARE_BASE_URL`, `MFDS_API_KEY`를 넣습니다. 바꾼 뒤에는 Redeploy해야 반영됩니다.
+`GOOGLE_CLIENT_IDS`, `KAKAO_APP_ID`, `KAKAO_ADMIN_KEY`, `WORKER_DATABASE_URL`, `WEB_DATABASE_URL`, `SHARE_BASE_URL`, `MFDS_API_KEY`를 넣습니다. 바꾼 뒤에는 Redeploy해야 반영됩니다.

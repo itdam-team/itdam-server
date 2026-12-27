@@ -5,6 +5,7 @@ from app.api.deps import AuthClaims, check_session
 from app.core.errors import ApiError
 from app.db.session import user_transaction
 from app.schemas.me import Me, Profile
+from app.services import kakao_unlink
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -45,4 +46,5 @@ def delete_me(auth: AuthClaims) -> Response:
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id, require_done=False)
         conn.execute("SELECT sec.withdraw()")
+    kakao_unlink.run_due()  # 탈퇴를 커밋한 뒤에 부른다. 실패해도 탈퇴는 그대로 끝난다
     return Response(status_code=204)

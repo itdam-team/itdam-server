@@ -45,6 +45,8 @@ uvicorn app.main:app --reload
 | `JWT_SECRET` | 액세스 토큰 서명 키, 32자 이상 무작위. 로컬과 production은 다른 값. 바꾸면 전원 재로그인 |
 | `GOOGLE_CLIENT_IDS` | 앱이 ID 토큰을 받을 때 쓰는 Google 웹 클라이언트 ID(여러 개면 쉼표). 아직 미확정(7번) |
 | `KAKAO_APP_ID` | 카카오 디벨로퍼스 앱 ID(숫자). 아직 미확정(7번) |
+| `KAKAO_ADMIN_KEY` | 탈퇴할 때 카카오 연결 끊기용 어드민 키. 공개 금지. 없으면 연결 끊기만 건너뜀 |
+| `WORKER_DATABASE_URL` | 카카오 연결 끊기용. `DATABASE_URL`과 같은 주소에 사용자 이름만 `itdam_worker.<project_ref>`, 비밀번호는 itdam_worker의 것. 없으면 연결 끊기만 건너뜀 |
 | `WEB_DATABASE_URL` | 웹 레포트(QR)용. `DATABASE_URL`과 같은 주소에 사용자 이름만 `itdam_web.<project_ref>`, 비밀번호는 itdam_web의 것. 없으면 `/public/reports`가 503 |
 | `SHARE_BASE_URL` | QR이 여는 웹 페이지 주소. 뒤에 `/r/<토큰>`이 붙음. 도메인 미정(7번) |
 | `MFDS_API_KEY` | 공공데이터포털 '의약품 낱알식별 정보' 일반 인증키(Decoding). 없으면 `/drug-search`가 503 |
@@ -69,6 +71,8 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 | 4 | `11-4_security.sql` | 맨 위에 `SET ROLE itdam_owner;`. 마지막 권한 검사가 통과해야 성공 |
 | 5 | `11-5_indexes.sql` | 빠진 FK · 탈퇴용 인덱스 6개. 파일 안에 SET ROLE 포함. **Supabase 미실행** |
 | 6 | `11-6_fix_withdraw.sql` | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 SET ROLE 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
+| 7 | `11-7_purge_cron.sql` | 보관 기간이 지난 데이터를 매시간 자동 삭제(pg_cron). postgres 그대로 실행(SET ROLE 없이) |
+| 8 | `11-8_memo_items.sql` | 진료 메모를 항목 목록으로, 다음 예약 `NONE` 추가. 파일 안에 SET ROLE 포함. **이 코드를 배포하기 직전에 한 번만 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 `sql/check/`의 두 파일은 로컬 PostgreSQL에서 psql로 돌리는 점검용입니다(운영 DB에서 돌리지 않음).
@@ -124,7 +128,7 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 
 1. `/ocr-jobs` 3개: OCR 엔진과 사진 저장소를 정한 뒤 구현. `POST /med-bundles`의 `source=PHOTO`는 OCR 결과가 있으면 동작합니다.
 2. 알림 보내기: cron 방식 결정. 지금은 알림 설정과 내역 조회만 있고 실제로 보내지 않습니다. 복약 알림 대상 쿼리(`sec.due_medication_reminders`)가 전체 스캔이라 이때 같이 손보기
-3. 탈퇴한 사용자의 카카오 연결 끊기와 만료 데이터 정리(`sec.purge_expired`) 배치
+3. 카카오 연결 끊기 재시도: 지금은 탈퇴할 때마다 방금 탈퇴한 사용자와 전에 실패한 작업을 함께 시도합니다(`app/services/kakao_unlink.py`). 시간마다 재시도하려면 배치가 따로 필요합니다
 4. 약 이름 검색 캐시: Vercel은 요청 사이 메모리가 남지 않으므로, 호출 한도에 걸리면 DB 표를 추가
 
 ## 7. 미해결
