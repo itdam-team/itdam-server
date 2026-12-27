@@ -116,7 +116,7 @@ def test_delete_waits_for_edit_instead_of_deadlocking(call):
         conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE", (call.ids[0],))
         thread.start()
         time.sleep(0.5)  # 삭제 요청이 잠금을 기다리는 지점까지 가게 둔다
-        medications.update_bundle(conn, call.ids[0], b["id"], body)
+        medications.update_bundle(conn, call.ids[0], b["id"], body, {})
     thread.join()
     assert result == [(204, None)]
 
@@ -198,3 +198,19 @@ def test_drug_search_and_image(call, monkeypatch):
         raise http.client.IncompleteRead(b"")
     monkeypatch.setattr(drugs.urllib.request, "urlopen", cut_off)
     assert call("GET", "/drug-search?q=가바")[0] == 503
+
+
+def test_image_lookup_holds_no_lock(call, monkeypatch):
+    """약 이미지를 찾는 동안 같은 사용자의 다른 저장이 막히지 않는다."""
+    b = create(call, med())
+    m = b["medications"][0]
+
+    def lookup(seq):
+        with user_transaction(*call.ids) as conn:
+            conn.execute("SELECT 1 FROM app.users WHERE id = %s FOR UPDATE NOWAIT", (call.ids[0],))
+        return f"https://x.example/{seq}"
+    monkeypatch.setattr(drugs, "image_url", lookup)
+    assert create(call, med(mfds_item_seq="1"))["medications"][0]["image_url"] == "https://x.example/1"
+    assert call("PUT", f"/medications/{m['id']}", med(mfds_item_seq="2"))[1]["image_url"] == "https://x.example/2"
+    body = call("PUT", f"/med-bundles/{b['id']}", edit(b, med(id=m["id"], mfds_item_seq="3")))[1]
+    assert body["medications"][0]["image_url"] == "https://x.example/3"

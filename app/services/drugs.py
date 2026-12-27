@@ -23,6 +23,11 @@ def image_url(item_seq: str) -> str | None:
         return None
 
 
+def image_urls(item_seqs) -> dict[str, str | None]:
+    """약 저장 전에 DB 트랜잭션 밖에서 미리 찾아 둔다(외부 API가 느려도 잠금을 오래 잡지 않게)."""
+    return {seq: image_url(seq) for seq in dict.fromkeys(s for s in item_seqs if s)}
+
+
 def _fetch(**params) -> list[DrugCandidate]:
     # shortcut: 캐시 없음(Vercel은 요청 사이 메모리가 남지 않음), 호출 한도에 걸리면 DB 캐시 표를 추가
     key = get_settings().mfds_api_key

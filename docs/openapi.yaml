@@ -1379,6 +1379,7 @@ paths:
                 intake: { completed_count: 3, total: 4, next_unanswered: DRUG_REACTION }
                 doctor_view_consented: true
                 today_appointment_exists: false
+                share_settings: { show_blood_type: true, show_medications: true, show_drug_reactions: true, show_diagnoses: true, show_history: false }
   /share-links:
     post:
       tags: [health-card]
@@ -2242,7 +2243,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/CardSections'
         - type: object
-          required: [profile, last_updated_at, intake, doctor_view_consented, today_appointment_exists]
+          required: [profile, last_updated_at, intake, doctor_view_consented, today_appointment_exists, share_settings]
           properties:
             profile: { $ref: '#/components/schemas/Profile' }
             drug_reactions:
@@ -2261,6 +2262,7 @@ components:
                 next_unanswered: { type: [string, 'null'] }
             doctor_view_consented: { type: boolean, description: false면 QR 자리에 동의 안내 }
             today_appointment_exists: { type: boolean, description: '05-01 [현재 진료중이신가요?]는 항상 보임. true면 03-03(오늘 진료), false면 03-04(진료 선택)로 보냄. 🔸 요약이 없는 오늘 진료가 있을 때만 true(요약까지 저장한 진료는 셈하지 않음)' }
+            share_settings: { $ref: '#/components/schemas/ShareSettingsInput', description: '05-01 끈 구역 제목 옆에 "비공개" 칩. 저장한 적이 없으면 모두 true' }
     ShareLink:
       type: object
       required: [url, expires_at, ttl_minutes]

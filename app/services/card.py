@@ -58,6 +58,7 @@ def health_card(conn: psycopg.Connection, user_id: int) -> HealthCard:
                           next_unanswered=overview.next_unanswered),
         doctor_view_consented=consents.doctor_view(conn, user_id) is not None,
         today_appointment_exists=any(not a.has_summary for a in appointments.list_cards(conn, user_id, "today")),
+        share_settings=_shown(conn, user_id),
     )
 
 
@@ -65,10 +66,15 @@ def _state(items: list, none: bool) -> str:
     return "ENTERED" if items else "NONE" if none else "NOT_ENTERED"
 
 
-def get_settings_for(conn: psycopg.Connection, user_id: int) -> ShareSettings:
+def _shown(conn: psycopg.Connection, user_id: int) -> ShareSettingsIn:
+    """공개 설정. 저장한 적이 없으면 모두 공개."""
     row = conn.cursor(row_factory=dict_row).execute(
         "SELECT * FROM app.share_settings WHERE user_id = %s", (user_id,)).fetchone()
-    shown = ShareSettingsIn(**row) if row else ShareSettingsIn(**dict.fromkeys(ShareSettingsIn.model_fields, True))
+    return ShareSettingsIn(**row) if row else ShareSettingsIn(**dict.fromkeys(ShareSettingsIn.model_fields, True))
+
+
+def get_settings_for(conn: psycopg.Connection, user_id: int) -> ShareSettings:
+    shown = _shown(conn, user_id)
     consent = consents.doctor_view(conn, user_id)
     return ShareSettings(**shown.model_dump(), ttl_minutes=get_settings().share_link_ttl_minutes,
                          doctor_view_consent=consent and DoctorViewConsent(**consent.model_dump()))

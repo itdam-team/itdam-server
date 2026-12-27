@@ -39,7 +39,10 @@ def post_bundle(body: BundleIn, auth: AuthClaims) -> Bundle:
     user_id, session_id = auth
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id)
-        return medications.get_bundle(conn, user_id, medications.create_bundle(conn, user_id, body))
+    images = drugs.image_urls(medications.images_to_fetch(body.medications, {}))
+    with user_transaction(user_id, session_id) as conn:
+        check_session(conn, session_id)
+        return medications.get_bundle(conn, user_id, medications.create_bundle(conn, user_id, body, images))
 
 
 @router.get("/med-bundles/{id}", response_model=Bundle, tags=["medications"], summary="묶음 하나 (04-05)")
@@ -53,9 +56,10 @@ def get_bundle(id: IdPath, auth: AuthClaims) -> Bundle:
 @router.put("/med-bundles/{id}", response_model=Bundle, tags=["medications"], summary="묶음 전체 수정 (01-12, 04-05)")
 def put_bundle(id: IdPath, body: BundleUpdateIn, auth: AuthClaims) -> Bundle:
     user_id, session_id = auth
+    images = _images(user_id, session_id, body.medications)
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id)
-        medications.update_bundle(conn, user_id, id, body)
+        medications.update_bundle(conn, user_id, id, body, images)
         return medications.get_bundle(conn, user_id, id)
 
 
@@ -72,9 +76,18 @@ def delete_bundle(id: IdPath, auth: AuthClaims) -> Response:
 @router.put("/medications/{id}", response_model=Medication, tags=["medications"], summary="약 하나 수정 (04-06)")
 def put_medication(id: IdPath, body: MedicationIn, auth: AuthClaims) -> Medication:
     user_id, session_id = auth
+    images = _images(user_id, session_id, [body.model_copy(update={"id": id})])
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id)
-        return medications.update_medication(conn, user_id, id, body)
+        return medications.update_medication(conn, user_id, id, body, images)
+
+
+def _images(user_id: int, session_id: int, meds: list[MedicationIn]) -> dict[str, str | None]:
+    """세션을 확인하고, 새로 저장할 약 이미지를 트랜잭션 밖에서 찾는다."""
+    with user_transaction(user_id, session_id) as conn:
+        check_session(conn, session_id)
+        saved = medications.saved_item_seqs(conn, user_id, [m.id for m in meds if m.id is not None])
+    return drugs.image_urls(medications.images_to_fetch(meds, saved))
 
 
 @router.get("/intake/current-meds", response_model=CurrentMeds, tags=["intake"], summary="지금 먹는 약 답과 묶음 (01-12)")

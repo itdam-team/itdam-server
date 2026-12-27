@@ -69,6 +69,14 @@ class CardIntake(BaseModel):
     next_unanswered: IntakeItem | None
 
 
+class ShareSettingsIn(BaseModel):
+    show_blood_type: bool
+    show_medications: bool
+    show_drug_reactions: bool
+    show_diagnoses: bool
+    show_history: bool
+
+
 class HealthCard(BaseModel):
     profile: Profile
     diagnoses: Diagnoses
@@ -79,20 +87,13 @@ class HealthCard(BaseModel):
     intake: CardIntake
     doctor_view_consented: bool
     today_appointment_exists: bool
+    share_settings: ShareSettingsIn  # 공개 설정에서 끈 구역에 "비공개" 칩을 붙이기 위함(05-01)
 
 
 class ShareLink(BaseModel):
     url: str
     expires_at: KstDatetime
     ttl_minutes: int
-
-
-class ShareSettingsIn(BaseModel):
-    show_blood_type: bool
-    show_medications: bool
-    show_drug_reactions: bool
-    show_diagnoses: bool
-    show_history: bool
 
 
 class DoctorViewConsent(BaseModel):
