@@ -107,6 +107,11 @@ class CurrentMedsIn(BaseModel):
     delete_registered_bundles: bool = False
 
 
+class DrugSearchIn(BaseModel):
+    q: str = Field(min_length=2, max_length=50)
+    limit: int = Field(10, ge=1, le=20)
+
+
 class DrugCandidate(BaseModel):
     mfds_item_seq: str
     name: str

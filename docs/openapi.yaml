@@ -923,7 +923,35 @@ paths:
       responses:
         '204': { description: 삭제됨 }
   /drug-search:
+    post:
+      tags: [medications]
+      summary: 약 이름 검색 후보 (04-06 약 이름 칸)
+      description: 아래 GET과 같습니다. 검색어가 접속 로그의 주소에 남지 않도록 본문으로 받습니다.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [q]
+              properties:
+                q: { type: string, minLength: 2, maxLength: 50 }
+                limit: { type: integer, minimum: 1, maximum: 20, default: 10 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/DrugCandidate' }
+        '503':
+          description: '`SERVICE_UNAVAILABLE` 공개 API 장애'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
     get:
+      deprecated: true
       tags: [medications]
       summary: 약 이름 검색 후보 (04-06 약 이름 칸)
       description: |
@@ -1907,7 +1935,7 @@ components:
         caution: { type: [string, 'null'], description: 주의사항 글자(칩 말고 적은 문장 그대로) }
         is_prn: { type: boolean }
         storage: { $ref: '#/components/schemas/Storage' }
-        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(GET /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
+        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(POST /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
         ingredient_name: { type: [string, 'null'], maxLength: 300, description: 'OCR ingredient_name. 화면 표시 없음, 보관만' }
         strength: { type: [string, 'null'], maxLength: 50, description: 'OCR strength(예 40mg, "0.5mg / 1000mg"). 이름과 따로 보관' }
         instruction_raw: { type: [string, 'null'], maxLength: 500, description: 'OCR administration_timing 원문 그대로(예 "저녁식사와 함께")' }
@@ -1936,7 +1964,7 @@ components:
         meal_relation: { $ref: '#/components/schemas/MealRelation' }
         caution: { type: [string, 'null'], maxLength: 300, description: 주의사항 글자 입력 }
         storage: { $ref: '#/components/schemas/Storage' }
-        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(GET /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
+        mfds_item_seq: { type: [string, 'null'], maxLength: 20, description: '04-06 약 이름 검색(POST /drug-search)에서 고른 후보. 적은 그대로 저장하면 null' }
         ingredient_name: { type: [string, 'null'], maxLength: 300, description: 'OCR ingredient_name. 화면 표시 없음, 보관만' }
         strength: { type: [string, 'null'], maxLength: 50, description: 'OCR strength(예 40mg, "0.5mg / 1000mg"). 이름과 따로 보관' }
         instruction_raw: { type: [string, 'null'], maxLength: 500, description: 'OCR administration_timing 원문 그대로(예 "저녁식사와 함께")' }
