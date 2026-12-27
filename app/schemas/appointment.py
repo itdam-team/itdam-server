@@ -35,9 +35,24 @@ class AppointmentCard(BaseModel):
     has_summary: bool
 
 
+class MemoItemIn(BaseModel):
+    text: Annotated[str, text(200)]
+    written_at: AwareDatetime | None = None
+
+
+class MemoItem(BaseModel):
+    text: str
+    written_at: KstDatetime
+
+
+class MemoIn(BaseModel):
+    questions: Annotated[list[Annotated[str, text(200)]], Field(max_length=20)] | None = None
+    memo: Annotated[list[MemoItemIn], Field(max_length=20)] | None = None
+
+
 class Memo(BaseModel):
-    questions: Note = None
-    memo: Note = None
+    questions: list[str] = []
+    memo: list[MemoItem] = []
 
 
 class BloodPressureIn(BaseModel):
@@ -65,7 +80,7 @@ class Vitals(BaseModel):
 class VisitSummaryIn(BaseModel):
     heard_explanation: Annotated[str | None, Field(max_length=2000), blank_to_null] = None
     med_change: Literal["CHANGED", "SAME", "UNKNOWN"] | None = None
-    next_appt_known: Literal["KNOWN", "UNKNOWN"] | None = None
+    next_appt_known: Literal["KNOWN", "UNKNOWN", "NONE"] | None = None
     next_appt_date: CalendarDate | None = None
     next_appt_time: ClockIn | None = None
     todo_note: Note = None
@@ -80,7 +95,7 @@ class NextAppointment(BaseModel):
 class VisitSummary(BaseModel):
     heard_explanation: str | None
     med_change: Literal["CHANGED", "SAME", "UNKNOWN"] | None
-    next_appt_known: Literal["KNOWN", "UNKNOWN"] | None
+    next_appt_known: Literal["KNOWN", "UNKNOWN", "NONE"] | None
     next_appt_date: date | None
     next_appt_time: Clock | None
     todo_note: str | None

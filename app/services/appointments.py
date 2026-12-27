@@ -1,11 +1,12 @@
 """진료 일정과 기록(03-01 ~ 03-10). 상태는 저장하지 않고 오늘(KST) 기준으로 계산한다."""
-from datetime import date
+from datetime import date, datetime
 
 import psycopg
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 
 from app.core.errors import ApiError
-from app.core.kst import today_kst
+from app.core.kst import KST, today_kst
 from app.schemas.appointment import (
     Appointment,
     AppointmentCard,
@@ -14,6 +15,7 @@ from app.schemas.appointment import (
     BloodPressureIn,
     Glucose,
     Memo,
+    MemoIn,
     NextAppointment,
     VisitSummary,
     VisitSummaryIn,
@@ -96,19 +98,25 @@ def start(conn: psycopg.Connection, user_id: int, appt_id: int) -> None:
     conn.execute("UPDATE app.appointments SET started_at = now(), updated_at = now() WHERE id = %s", (appt_id,))
 
 
-def save_memo(conn: psycopg.Connection, user_id: int, appt_id: int, body: Memo) -> Memo:
-    """보내지 않은 칸은 그대로 둔다(R5). 둘 다 비면 행을 지워 메모 전 상태로 돌린다."""
+def save_memo(conn: psycopg.Connection, user_id: int, appt_id: int, body: MemoIn) -> Memo:
+    """보내지 않은 칸은 그대로 둔다(R5). 둘 다 비면 행을 지워 메모 전 상태로 돌린다.
+
+    메모 항목은 받은 written_at을 지키고, 없으면(새 항목) 지금 시각을 붙인다.
+    """
     _lock(conn, user_id, appt_id)
     old = conn.cursor(row_factory=dict_row).execute(
         "SELECT questions, memo FROM app.appointment_memos WHERE appointment_id = %s", (appt_id,)).fetchone()
-    new = Memo(**(old or {}) | body.model_dump(exclude_unset=True))
-    if new.questions is None and new.memo is None:
+    sent = {k: v or [] for k, v in body.model_dump(exclude_unset=True).items()}
+    for item in sent.get("memo", []):
+        item["written_at"] = item.get("written_at") or datetime.now(KST)
+    new = Memo(**(old or {}) | sent)
+    if not new.questions and not new.memo:
         conn.execute("DELETE FROM app.appointment_memos WHERE appointment_id = %s", (appt_id,))
     else:
         conn.execute(
             """INSERT INTO app.appointment_memos (appointment_id, user_id, questions, memo) VALUES (%s, %s, %s, %s)
                ON CONFLICT (appointment_id) DO UPDATE SET questions = EXCLUDED.questions, memo = EXCLUDED.memo,
-                 updated_at = now()""", (appt_id, user_id, new.questions, new.memo))
+                 updated_at = now()""", (appt_id, user_id, Jsonb(new.questions), Jsonb(new.model_dump(mode="json")["memo"])))
     return new
 
 
