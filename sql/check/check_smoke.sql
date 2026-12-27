@@ -23,7 +23,7 @@ INSERT INTO app.medications (bundle_id,user_id,name,dose_text,meal_relation,imag
 INSERT INTO app.medication_schedules (user_id,medication_id,valid_from,slots,continuous) VALUES (1,1,'0001-01-01','{MORNING,DINNER}',true);
 INSERT INTO app.dose_checks (user_id,medication_id,dose_date,slot) VALUES (1,1,current_date,'MORNING');
 INSERT INTO app.appointments (user_id,kind,hospital_text,appt_date,disease_choice,measurement_type) VALUES (1,'VISIT','예시의원',current_date,'HTN','BP');
-INSERT INTO app.appointment_memos (appointment_id,user_id,questions) VALUES (1,1,'질문');
+INSERT INTO app.appointment_memos (appointment_id,user_id,questions) VALUES (1,1,'["질문"]');
 INSERT INTO app.vital_measurements (user_id,appointment_id,type,systolic,diastolic,measured_at) VALUES (1,1,'BP',130,85,now());
 INSERT INTO app.visit_summaries (appointment_id,user_id,heard_explanation) VALUES (1,1,'설명');
 INSERT INTO app.share_settings (user_id) VALUES (1);
