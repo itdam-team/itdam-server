@@ -3,6 +3,7 @@
 \ir ../11-1_roles.sql
 ALTER ROLE itdam_api PASSWORD 'local';
 ALTER ROLE itdam_web PASSWORD 'local';
+ALTER ROLE itdam_worker PASSWORD 'local';
 SET ROLE itdam_owner;
 \ir ../11-2_tables.sql
 RESET ROLE;

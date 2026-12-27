@@ -12,6 +12,7 @@ from app.schemas.medication import (
     CurrentMeds,
     CurrentMedsIn,
     DrugCandidate,
+    DrugSearchIn,
     Medication,
     MedicationIn,
 )
@@ -108,7 +109,14 @@ def put_current_meds(body: CurrentMedsIn, auth: AuthClaims) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/drug-search", response_model=list[DrugCandidate], tags=["medications"], summary="약 이름 검색 후보 (04-06)")
+@router.post("/drug-search", response_model=list[DrugCandidate], tags=["medications"], summary="약 이름 검색 후보 (04-06)")
+def post_drug_search(body: DrugSearchIn, auth: AuthClaims) -> list[DrugCandidate]:
+    """검색어(건강정보)가 접속 로그의 주소에 남지 않도록 본문으로 받는다."""
+    return get_drug_search(auth, body.q, body.limit)
+
+
+@router.get("/drug-search", response_model=list[DrugCandidate], tags=["medications"], deprecated=True,
+            summary="약 이름 검색 후보 (앱이 POST로 바꾸면 삭제)")
 def get_drug_search(auth: AuthClaims, q: Annotated[str, Query(min_length=2, max_length=50)],
                     limit: Annotated[int, Query(ge=1, le=20)] = 10) -> list[DrugCandidate]:
     user_id, session_id = auth
