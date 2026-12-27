@@ -9,7 +9,7 @@ from app.core.errors import ApiError
 from app.core.kst import today_kst
 from app.db import rows
 from app.schemas.medication import Bundle, BundleIn, BundleUpdateIn, CurrentMedsIn, Medication, MedicationIn
-from app.services import drugs, intake
+from app.services import intake
 
 SCHEDULE = {"slots", "duration_days", "continuous"}
 # OCR 결과에서 채울 수 있는 칸 → (OCR 결과의 이름, 최대 길이)
@@ -42,7 +42,7 @@ def get_bundle(conn: psycopg.Connection, user_id: int, bundle_id: int) -> Bundle
     return found[0]
 
 
-def create_bundle(conn: psycopg.Connection, user_id: int, body: BundleIn) -> int:
+def create_bundle(conn: psycopg.Connection, user_id: int, body: BundleIn, images: dict[str, str | None]) -> int:
     rows.lock_user(conn, user_id)
     ocr = _ocr_medications(conn, user_id, body.ocr_job_id) if body.ocr_job_id is not None else {}
     bundle_id = rows.insert(conn, user_id, "med_bundles", body.model_dump(exclude={"medications"}))
@@ -53,7 +53,7 @@ def create_bundle(conn: psycopg.Connection, user_id: int, body: BundleIn) -> int
                 raise ApiError(400, "VALIDATION_FAILED", "OCR 결과에 없는 약",
                                fields={f"medications.{i}.ocr_index": "unknown"})
             cols = _from_ocr(ocr[med.ocr_index], med) | cols | {"ocr_index": med.ocr_index}
-        _add_medication(conn, user_id, bundle_id, i, med, cols)
+        _add_medication(conn, user_id, bundle_id, i, med, cols, images)
     _fix_prn_only_notify(conn, bundle_id)
     if body.ocr_job_id is not None:
         conn.execute("UPDATE app.ocr_jobs SET image_object_key = NULL, result = NULL, purged_at = now() WHERE id = %s",
@@ -62,7 +62,8 @@ def create_bundle(conn: psycopg.Connection, user_id: int, body: BundleIn) -> int
     return bundle_id
 
 
-def update_bundle(conn: psycopg.Connection, user_id: int, bundle_id: int, body: BundleUpdateIn) -> None:
+def update_bundle(conn: psycopg.Connection, user_id: int, bundle_id: int, body: BundleUpdateIn,
+                  images: dict[str, str | None]) -> None:
     rows.lock_user(conn, user_id)
     cur = conn.cursor(row_factory=dict_row)
     bundle = cur.execute("SELECT * FROM app.med_bundles WHERE id = %s AND user_id = %s AND deleted_on IS NULL",
@@ -78,9 +79,9 @@ def update_bundle(conn: psycopg.Connection, user_id: int, bundle_id: int, body: 
                     WHERE bundle_id = %s AND removed_on IS NULL AND id <> ALL(%s)""", (today_kst(), bundle_id, ids))
     for i, med in enumerate(body.medications):
         if med.id is None:
-            _add_medication(conn, user_id, bundle_id, i, med, _columns(med))
+            _add_medication(conn, user_id, bundle_id, i, med, _columns(med), images)
         else:
-            _edit_medication(conn, user_id, saved[med.id], med, {"sort_order": i})
+            _edit_medication(conn, user_id, saved[med.id], med, {"sort_order": i}, images)
     _fix_prn_only_notify(conn, bundle_id)
 
 
@@ -93,7 +94,8 @@ def delete_bundles(conn: psycopg.Connection, user_id: int, bundle_id: int | None
         (today_kst(), user_id, bundle_id, bundle_id)).rowcount
 
 
-def update_medication(conn: psycopg.Connection, user_id: int, medication_id: int, body: MedicationIn) -> Medication:
+def update_medication(conn: psycopg.Connection, user_id: int, medication_id: int, body: MedicationIn,
+                      images: dict[str, str | None]) -> Medication:
     rows.lock_user(conn, user_id)
     row = conn.cursor(row_factory=dict_row).execute(
         """SELECT m.* FROM app.medications m JOIN app.med_bundles b ON b.id = m.bundle_id
@@ -101,7 +103,7 @@ def update_medication(conn: psycopg.Connection, user_id: int, medication_id: int
         (medication_id, user_id)).fetchone()
     if row is None:
         raise ApiError(404, "NOT_FOUND", "없거나 본인 기록이 아닌 약")
-    _edit_medication(conn, user_id, row, body, {})
+    _edit_medication(conn, user_id, row, body, {}, images)
     _fix_prn_only_notify(conn, row["bundle_id"])
     return next(m for m in get_bundle(conn, user_id, row["bundle_id"]).medications if m.id == medication_id)
 
@@ -131,19 +133,32 @@ def _columns(med: MedicationIn) -> dict:
     return cols
 
 
+def saved_item_seqs(conn: psycopg.Connection, user_id: int, medication_ids: list[int]) -> dict[int, str | None]:
+    """이미 저장된 약의 품목번호. 바뀌지 않은 약은 이미지를 다시 찾지 않으려고 쓴다."""
+    return dict(conn.execute("SELECT id, mfds_item_seq FROM app.medications WHERE user_id = %s AND id = ANY(%s)",
+                             (user_id, medication_ids)).fetchall())
+
+
+def images_to_fetch(meds: list[MedicationIn], saved: dict[int, str | None]) -> list[str]:
+    """새 약이거나 품목번호가 바뀐 약의 품목번호."""
+    return [m.mfds_item_seq for m in meds
+            if m.mfds_item_seq and (m.id is None or saved.get(m.id) != m.mfds_item_seq)]
+
+
 def _add_medication(conn: psycopg.Connection, user_id: int, bundle_id: int, order: int, med: MedicationIn,
-                    cols: dict) -> None:
-    image = drugs.image_url(med.mfds_item_seq) if med.mfds_item_seq else None
+                    cols: dict, images: dict[str, str | None]) -> None:
+    image = images.get(med.mfds_item_seq) if med.mfds_item_seq else None
     med_id = rows.insert(conn, user_id, "medications",
                          cols | {"bundle_id": bundle_id, "sort_order": order, "image_url": image})
     # 첫 일정은 묶음의 start_date부터 적용되도록 가장 이른 날짜로 둔다.
     _add_schedule(conn, user_id, med_id, date.min, med)
 
 
-def _edit_medication(conn: psycopg.Connection, user_id: int, row: dict, med: MedicationIn, extra: dict) -> None:
+def _edit_medication(conn: psycopg.Connection, user_id: int, row: dict, med: MedicationIn, extra: dict,
+                     images: dict[str, str | None]) -> None:
     cols = _columns(med) | extra
     if "mfds_item_seq" in cols and cols["mfds_item_seq"] != row["mfds_item_seq"]:
-        cols["image_url"] = drugs.image_url(cols["mfds_item_seq"]) if cols["mfds_item_seq"] else None
+        cols["image_url"] = images.get(cols["mfds_item_seq"]) if cols["mfds_item_seq"] else None
     if med.dose_columns_raw == row["dose_columns_raw"]:
         cols.pop("dose_columns_raw", None)  # Jsonb끼리는 같은지 비교되지 않아 여기서 뺀다
     rows.update(conn, "medications", row, cols)

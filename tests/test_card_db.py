@@ -31,6 +31,7 @@ def test_empty_card(call):
     assert {card[k]["state"] for k in ("diagnoses", "drug_reactions", "history", "medications")} == {"NOT_ENTERED"}
     assert card["intake"] == {"completed_count": 0, "total": 4, "next_unanswered": "DIAGNOSIS"}
     assert card["last_updated_at"].endswith("+09:00") and card["today_appointment_exists"] is False
+    assert card["share_settings"] == ALL_ON
 
 
 def test_card_and_public_report_agree(client, call):
@@ -79,6 +80,7 @@ def test_share_settings_hide_sections(client, call):
     agree(call)
     body = call("PUT", "/share-settings", ALL_ON | {"show_blood_type": False, "show_history": False})[1]
     assert body["show_history"] is False and body["doctor_view_consent"]["doc_version"] == "test-now"
+    assert call("GET", "/health-card")[1]["share_settings"] == ALL_ON | {"show_blood_type": False, "show_history": False}
     web = report(client, call("POST", "/share-links")[1]["url"]).json()
     assert "history" not in web and "blood_abo" not in web["header"] and "diagnoses" in web
     call("PUT", "/share-settings", dict.fromkeys(ALL_ON, False))
