@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     google_client_ids: str = ""
     kakao_app_id: str = ""
 
+    # 탈퇴 뒤 카카오 연결 끊기. 둘 중 하나라도 비면 건너뛴다. WORKER_DATABASE_URL은 itdam_worker 역할로 접속한다
+    kakao_admin_key: str = ""
+    worker_database_url: str = ""
+
     # QR 웹 레포트. WEB_DATABASE_URL은 sec.public_card만 부를 수 있는 itdam_web 역할로 접속한다
     web_database_url: str = ""
     share_base_url: str = "https://itdam.example"

@@ -184,6 +184,8 @@ def test_drug_search_and_image(call, monkeypatch):
     assert code == 200 and body[0] == {"mfds_item_seq": "1", "name": "가바민정", "image_url": "https://x.example/1"}
     assert body[1]["image_url"] is None and "serviceKey=key%2B%2F%3D" in seen[0]
     assert call("GET", "/drug-search?q=a")[0] == 400
+    assert call("POST", "/drug-search", {"q": "가바"}) == (code, body)
+    assert call("POST", "/drug-search", {"q": "a"})[0] == 400 and call("POST", "/drug-search", {"q": "가바", "limit": 21})[0] == 400
 
     m = create(call, med(mfds_item_seq="1"))["medications"][0]
     assert m["image_url"] == "https://x.example/1"
