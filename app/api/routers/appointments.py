@@ -12,6 +12,7 @@ from app.schemas.appointment import (
     BloodPressureIn,
     Glucose,
     Memo,
+    MemoIn,
     VisitSummary,
     VisitSummaryIn,
 )
@@ -72,7 +73,7 @@ def start_appointment(id: IdPath, auth: AuthClaims) -> Appointment:
 
 
 @router.put("/{id}/memo", response_model=Memo, summary="질문·메모 저장 (03-05)")
-def put_memo(id: IdPath, body: Memo, auth: AuthClaims) -> Memo:
+def put_memo(id: IdPath, body: MemoIn, auth: AuthClaims) -> Memo:
     user_id, session_id = auth
     with user_transaction(user_id, session_id) as conn:
         check_session(conn, session_id)

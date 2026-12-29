@@ -72,6 +72,7 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 | 5 | `11-5_indexes.sql` | 빠진 FK · 탈퇴용 인덱스 6개. 파일 안에 SET ROLE 포함. **Supabase 미실행** |
 | 6 | `11-6_fix_withdraw.sql` | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 SET ROLE 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
 | 7 | `11-7_purge_cron.sql` | 보관 기간이 지난 데이터를 매시간 자동 삭제(pg_cron). postgres 그대로 실행(SET ROLE 없이) |
+| 8 | `11-8_memo_items.sql` | 진료 메모를 항목 목록으로, 다음 예약 `NONE` 추가. 파일 안에 SET ROLE 포함. **이 코드를 배포하기 직전에 한 번만 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 `sql/check/`의 두 파일은 로컬 PostgreSQL에서 psql로 돌리는 점검용입니다(운영 DB에서 돌리지 않음).

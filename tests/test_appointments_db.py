@@ -36,12 +36,19 @@ def ids(call, scope):
 def test_create_and_states(call):
     a = create(call, 2, appt_time="14:00", prep_note="공복")
     assert a["measurement_type"] == "BP" and a["appt_time"] == "14:00" and a["days_left"] == 2
-    assert a["state"] == "BEFORE_MEMO" and a["memo"] == {"questions": None, "memo": None} and a["summary"] is None
+    assert a["state"] == "BEFORE_MEMO" and a["memo"] == {"questions": [], "memo": []} and a["summary"] is None
     path = f"/appointments/{a['id']}"
-    assert call("PUT", f"{path}/memo", {"questions": "질문"})[1] == {"questions": "질문", "memo": None}
-    assert call("PUT", f"{path}/memo", {"memo": "메모"})[1] == {"questions": "질문", "memo": "메모"}
+    assert call("PUT", f"{path}/memo", {"questions": ["질문1", "질문2"]})[1] == {"questions": ["질문1", "질문2"], "memo": []}
+    saved = call("PUT", f"{path}/memo", {"memo": [{"text": "메모"}]})[1]
+    assert saved["questions"] == ["질문1", "질문2"] and saved["memo"][0]["written_at"].endswith("+09:00")
+    old = {"text": "고친 메모", "written_at": "2026-12-01T09:00:00+09:00"}  # 고쳐도 처음 저장한 시각은 남는다
+    saved = call("PUT", f"{path}/memo", {"memo": [old, {"text": "새 메모"}]})[1]
+    assert saved["memo"][0] == old and saved["memo"][1]["text"] == "새 메모"
+    assert call("GET", path)[1]["memo"] == saved
+    for bad in ({"questions": "글자"}, {"questions": [" "]}, {"questions": ["가" * 201]}, {"memo": [{"text": "x"}] * 21}):
+        assert call("PUT", f"{path}/memo", bad)[0] in (400, 422)
     assert call("GET", path)[1]["state"] == "MEMO_WRITTEN"
-    assert call("PUT", f"{path}/memo", {"questions": None, "memo": ""})[1] == {"questions": None, "memo": None}
+    assert call("PUT", f"{path}/memo", {"questions": None, "memo": []})[1] == {"questions": [], "memo": []}
     assert call("GET", path)[1]["state"] == "BEFORE_MEMO"
     assert call("POST", f"{path}/start")[1]["code"] == "NOT_TODAY_APPOINTMENT"
     assert call("PUT", f"{path}/summary", {})[1]["code"] == "FUTURE_APPOINTMENT"
@@ -114,6 +121,8 @@ def test_summary_creates_one_next_appointment(call):
     assert again["next_appointment"]["id"] == nxt["id"] and again["saved_at"] == body["saved_at"]
     assert ids(call, "upcoming") == [nxt["id"]]
     # UNKNOWN으로 바꿔도 만든 일정은 남고, 응답은 그 일정의 지금 값
+    none = call("PUT", f"{path}/summary", {"next_appt_known": "NONE"})[1]  # 만든 일정은 남는다
+    assert none["next_appt_known"] == "NONE" and none["next_appointment"]["id"] == nxt["id"]
     kept = call("PUT", f"{path}/summary", {"next_appt_known": "UNKNOWN"})[1]
     assert kept["next_appt_date"] == day(40) and ids(call, "upcoming") == [nxt["id"]]
 
@@ -129,7 +138,7 @@ def test_summary_creates_one_next_appointment(call):
 
 def test_delete_keeps_next_appointment(call):
     path = f"/appointments/{create(call)['id']}"
-    call("PUT", f"{path}/memo", {"memo": "x"})
+    call("PUT", f"{path}/memo", {"memo": [{"text": "x"}]})
     body = call("PUT", f"{path}/summary", {"next_appt_known": "KNOWN", "next_appt_date": day(0)})[1]
     assert call("DELETE", path)[0] == 204 and call("GET", path)[0] == 404
     assert ids(call, "today") == [body["next_appointment"]["id"]]
@@ -146,7 +155,7 @@ def test_other_users_appointment_is_404(client, call):
     other = new_caller(client)
     bp = {"systolic": 128, "diastolic": 78, "measured_at": "2026-11-22T04:50:00Z"}
     for method, p, body in (("GET", path, None), ("PUT", path, appt()), ("DELETE", path, None),
-                            ("POST", f"{path}/start", None), ("PUT", f"{path}/memo", {"memo": "x"}),
+                            ("POST", f"{path}/start", None), ("PUT", f"{path}/memo", {"memo": [{"text": "x"}]}),
                             ("PUT", f"{path}/vitals/bp", bp), ("PUT", f"{path}/summary", {})):
         assert other(method, p, body)[0] == 404, (method, p)
 
