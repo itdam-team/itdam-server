@@ -23,10 +23,11 @@ class Settings(BaseSettings):
     kakao_admin_key: str = ""
     worker_database_url: str = ""
 
-    # QR 웹 레포트. WEB_DATABASE_URL은 sec.public_card만 부를 수 있는 itdam_web 역할로 접속한다
+    # QR 웹 레포트. WEB_DATABASE_URL은 sec.open_report · sec.public_card만 부를 수 있는 itdam_web 역할로 접속한다
     web_database_url: str = ""
     share_base_url: str = "https://itdam.example"
-    share_link_ttl_minutes: int = 10
+    share_link_ttl_minutes: int = 10  # QR을 찍어야 하는 시간(발급부터)
+    report_view_minutes: int = 30  # 레포트가 열려 있는 시간(처음 연 때부터)
 
     # 약 이름 검색(공공데이터포털 의약품 낱알식별 정보, 일반 인증키 Decoding)
     mfds_api_key: str = ""

@@ -1,5 +1,5 @@
 """건강 카드 · QR 공유 · 홈 · 알림 통합 테스트. 로컬 테스트 DB에서만 돌린다(test_auth_db.py 참고)."""
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 from app.core.config import get_settings
 from app.core.kst import today_kst
@@ -50,7 +50,7 @@ def test_card_and_public_report_agree(client, call):
     assert card["today_appointment_exists"] and card["doctor_view_consented"]
 
     code, link = call("POST", "/share-links")
-    assert code == 201 and link["ttl_minutes"] == 10 and len(link["url"].rsplit("/", 1)[1]) == 43
+    assert code == 201 and link["ttl_minutes"] == 10 and link["view_minutes"] == 30 and len(link["url"].rsplit("/", 1)[1]) == 43
     res = report(client, link["url"])
     assert res.status_code == 200 and res.headers["cache-control"] == "no-store" and res.headers["x-robots-tag"] == "noindex"
     web = res.json()
@@ -58,7 +58,7 @@ def test_card_and_public_report_agree(client, call):
         assert web[section] == card[section], section
     assert web["drug_reactions"]["items"][1] == {"drug_name": None, "symptom": "두드러기"}
     assert web["header"]["birth_year"] == 1958 and web["notice"]
-    assert datetime.fromisoformat(web["expires_at"]) == datetime.fromisoformat(link["expires_at"])
+    assert web["view_minutes"] == 30
 
 
 def test_medication_state_none_when_all_ended_or_answer_no(client, call):
@@ -74,7 +74,7 @@ def test_medication_state_none_when_all_ended_or_answer_no(client, call):
 
 
 def test_share_settings_hide_sections(client, call):
-    assert call("GET", "/share-settings")[1] == ALL_ON | {"doctor_view_consent": None, "ttl_minutes": 10}
+    assert call("GET", "/share-settings")[1] == ALL_ON | {"doctor_view_consent": None, "ttl_minutes": 10, "view_minutes": 30}
     assert call("PUT", "/share-settings", ALL_ON)[1]["code"] == "DOCTOR_VIEW_CONSENT_REQUIRED"
     assert call("POST", "/share-links")[1]["code"] == "DOCTOR_VIEW_CONSENT_REQUIRED"
     agree(call)
@@ -87,9 +87,51 @@ def test_share_settings_hide_sections(client, call):
     assert call("POST", "/share-links")[1]["code"] == "NO_VISIBLE_ITEMS"
 
 
+def set_link(call, **ago):
+    """QR 링크의 시각을 과거로 옮긴다."""
+    with user_transaction(*call.ids) as conn:
+        for column, minutes in ago.items():
+            conn.execute(f"UPDATE app.share_links SET {column} = now() - make_interval(mins => %s)", (minutes,))
+
+
+def test_report_stays_open_for_30_minutes_from_first_open(client, call):
+    agree(call)
+    unopened = call("POST", "/share-links")[1]["url"]
+    set_link(call, expires_at=1)
+    assert report(client, unopened).status_code == 410  # 10분 안에 찍지 않은 QR
+
+    opened = call("POST", "/share-links")[1]["url"]
+    before = datetime.now(timezone.utc)
+    first = report(client, opened).json()["expires_at"]
+    assert timedelta(minutes=29, seconds=55) < datetime.fromisoformat(first) - before < timedelta(minutes=30, seconds=5)
+    assert report(client, opened).json()["expires_at"] == first  # 다시 열어도 늘어나지 않는다
+
+    newer = call("POST", "/share-links")[1]["url"]
+    assert report(client, opened).json()["expires_at"] == first  # 새 QR을 발급해도 유지
+    assert report(client, newer).status_code == 200
+    set_link(call, expires_at=1)
+    assert report(client, opened).status_code == report(client, newer).status_code == 410
+
+
+def test_withdrawal_closes_opened_reports(client, call):
+    agree(call)
+    urls = []
+    for _ in range(2):
+        urls.append(call("POST", "/share-links")[1]["url"])
+        assert report(client, urls[-1]).status_code == 200
+    assert call("DELETE", "/me/consents/DOCTOR_VIEW")[0] == 204
+    assert [report(client, u).status_code for u in urls] == [410, 410]
+
+    agree(call)
+    url = call("POST", "/share-links")[1]["url"]
+    assert report(client, url).status_code == 200
+    assert call("DELETE", "/me")[0] == 204
+    assert report(client, url).status_code == 410
+
+
 def test_links_die_on_reissue_and_withdrawal(client, call):
     agree(call)
-    first, second = (call("POST", "/share-links")[1]["url"] for _ in range(2))
+    first, second = (call("POST", "/share-links")[1]["url"] for _ in range(2))  # first는 열기 전에 재발급됨
     assert report(client, second).status_code == 200
     gone = [report(client, first), client.get("/public/reports/nope")]
     assert call("DELETE", "/me/consents/DOCTOR_VIEW")[0] == 204

@@ -14,6 +14,7 @@ API 명세 v0.3.1 · DB 명세 v0.3.1에 맞춘 판입니다. 노션의 11-1~11-
 | 6 | 11-6_fix_withdraw.sql | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 `SET ROLE` 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
 | 7 | 11-7_purge_cron.sql | 보관 기간이 지난 데이터를 매시간 자동 삭제(pg_cron). postgres 그대로 실행(SET ROLE 없이) |
 | 8 | 11-8_memo_items.sql | 진료 메모를 항목 목록으로, 다음 예약 `NONE` 추가. 파일 안에 `SET ROLE` 포함. **이 코드를 배포하기 직전에 한 번만 실행** |
+| 9 | 11-9_report_view_time.sql | 웹 레포트를 처음 연 때부터 30분 열람. 파일 안에 `SET ROLE` 포함. **이 코드를 배포하기 전에 한 번만 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 원인을 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 
@@ -32,7 +33,7 @@ API 명세 v0.3.1 · DB 명세 v0.3.1에 맞춘 판입니다. 노션의 11-1~11-
 | `sec.rotate_session(old_hash, new_hash, new_grace_enc, expires_at[, grace])` → outcome(ROTATED/GRACE/REUSED/INVALID), … | itdam_api | `POST /auth/refresh`. GRACE면 돌려준 `grace_token_enc`를 풀어 같은 리프레시 토큰을 다시 줌. **REUSED일 때도 트랜잭션을 커밋**해야 세션 폐기가 남음 |
 | `sec.register_push_token(device_id, platform, token)` | itdam_api | `PUT /push-tokens` |
 | `sec.withdraw()` | itdam_api | `DELETE /me`. 카카오 연결 끊기 작업을 넣고 사용자 삭제(하위 표 CASCADE, 사진 키는 삭제 대기열로). API는 users를 직접 지울 수 없음 |
-| `sec.public_card(token_hash)` → jsonb 또는 NULL | itdam_web | `GET /public/reports/{token}`. PublicReport에서 `notice`만 빼고 만듦. NULL이면 410 |
+| `sec.open_report(token_hash, view_minutes)` → jsonb 또는 NULL | itdam_web | `GET /public/reports/{token}`. 처음 열 때 열람 시간을 시작하고 `sec.public_card` 결과를 돌려줌. PublicReport에서 `notice` · `view_minutes`만 빼고 만듦. NULL이면 410 |
 | `sec.due_medication_reminders(date, slot)`, `sec.due_appointment_reminders(date)`, `sec.record_notification(...)`, `sec.push_tokens_for(ids)`, `sec.drop_push_token(token)`, `sec.fail_stale_ocr()`, `sec.purge_expired()` | itdam_worker | 알림 · 정리 배치 |
 
 로그아웃은 API가 직접 `account.auth_sessions`의 `revoked_at`, `revoke_reason`을 고치고 자기 `push_tokens` 행을 지웁니다(권한 있음). 나머지 엔드포인트는 itdam_api로 표를 직접 읽고 씁니다. 요청마다 트랜잭션 첫 문장에서 `set_config('app.user_id', …, true)`, `set_config('app.session_id', …, true)`를 넣어야 행이 보입니다.

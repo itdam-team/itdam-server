@@ -73,6 +73,7 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 | 6 | `11-6_fix_withdraw.sql` | 가입을 끝낸 사용자의 탈퇴 오류 수정. 파일 안에 SET ROLE 포함. **Supabase 미실행. 가입 API를 배포하기 전에 실행** |
 | 7 | `11-7_purge_cron.sql` | 보관 기간이 지난 데이터를 매시간 자동 삭제(pg_cron). postgres 그대로 실행(SET ROLE 없이) |
 | 8 | `11-8_memo_items.sql` | 진료 메모를 항목 목록으로, 다음 예약 `NONE` 추가. 파일 안에 SET ROLE 포함. **이 코드를 배포하기 직전에 한 번만 실행** |
+| 9 | `11-9_report_view_time.sql` | 웹 레포트를 처음 연 때부터 30분 열람. 파일 안에 SET ROLE 포함. **이 코드를 배포하기 전에 한 번만 실행** |
 
 파일마다 한 트랜잭션이라 실패하면 아무것도 남지 않습니다. 고친 뒤 같은 파일을 다시 실행하면 됩니다.
 `sql/check/`의 두 파일은 로컬 PostgreSQL에서 psql로 돌리는 점검용입니다(운영 DB에서 돌리지 않음).
@@ -105,7 +106,7 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 | `sec.rotate_session(old_hash, new_hash, new_grace_enc, expires_at[, grace])` | itdam_api | `POST /auth/refresh` (사용 중). 결과 ROTATED / GRACE / REUSED / INVALID. REUSED일 때도 커밋해야 세션 폐기가 남음 |
 | `sec.register_push_token(device_id, platform, token)` | itdam_api | `PUT /push-tokens` |
 | `sec.withdraw()` | itdam_api | `DELETE /me` (사용 중). 카카오 연결 끊기 작업 등록 후 사용자 삭제(하위 표 CASCADE, 사진 키는 삭제 대기열로) |
-| `sec.public_card(token_hash)` | itdam_web | `GET /public/reports/{token}`. NULL이면 410 |
+| `sec.open_report(token_hash, view_minutes)` | itdam_web | `GET /public/reports/{token}`. 처음 열 때 열람 시간 시작(11-9). NULL이면 410 |
 | `sec.due_medication_reminders`, `sec.due_appointment_reminders`, `sec.record_notification`, `sec.push_tokens_for`, `sec.drop_push_token`, `sec.fail_stale_ocr`, `sec.purge_expired` | itdam_worker | 알림 · 정리 배치 |
 
 ## 5. 결정사항
@@ -138,4 +139,4 @@ Vercel 프로젝트 설정 > Environment Variables에 `DATABASE_URL`, `APP_ENV`,
 - 사진 저장소, 웹 레포트 도메인(`SHARE_BASE_URL`)이 정해지지 않았습니다.
 - 생년월일이 만 14세 미만인 가입을 서버에서 막을지 정해지지 않았습니다. 지금은 막지 않습니다.
 - 명세는 진료 요약에 저장한 다음 진료 날짜를 돌려주라고 하지만 `visit_summaries`에 날짜 칸이 없어, 연결된 일정이 없으면 `null`을 줍니다.
-- `/public/reports/{token}`의 토큰은 Vercel 접속 로그의 경로에 남습니다(10분 뒤 만료). 명세는 가리라고 합니다.
+- `/public/reports/{token}`의 토큰은 Vercel 접속 로그의 경로에 남습니다(처음 연 때부터 30분 뒤 만료). 명세는 가리라고 합니다.

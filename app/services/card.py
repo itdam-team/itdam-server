@@ -76,7 +76,8 @@ def _shown(conn: psycopg.Connection, user_id: int) -> ShareSettingsIn:
 def get_settings_for(conn: psycopg.Connection, user_id: int) -> ShareSettings:
     shown = _shown(conn, user_id)
     consent = consents.doctor_view(conn, user_id)
-    return ShareSettings(**shown.model_dump(), ttl_minutes=get_settings().share_link_ttl_minutes,
+    s = get_settings()
+    return ShareSettings(**shown.model_dump(), ttl_minutes=s.share_link_ttl_minutes, view_minutes=s.report_view_minutes,
                          doctor_view_consent=consent and DoctorViewConsent(**consent.model_dump()))
 
 
@@ -94,33 +95,36 @@ def save_settings(conn: psycopg.Connection, user_id: int, body: ShareSettingsIn)
 
 
 def issue_link(conn: psycopg.Connection, user_id: int) -> ShareLink:
-    """새 링크를 만들고 이전 링크는 폐기한다. 토큰 원문은 여기서만 나가고 DB에는 해시만 남는다."""
+    """새 링크를 만들고 아직 안 연 이전 링크는 폐기한다(이미 연 레포트는 열람 시간까지 유지). 토큰 원문은 여기서만 나가고 DB에는 해시만 남는다."""
     rows.lock_user(conn, user_id)
     _require_consent(conn, user_id)
     shown = get_settings_for(conn, user_id)
     if not any(getattr(shown, f) for f in ShareSettingsIn.model_fields):
         raise ApiError(409, "NO_VISIBLE_ITEMS", "공개할 항목이 하나도 없음")
-    revoke_links(conn, user_id)
+    conn.execute("""UPDATE app.share_links SET revoked_at = now()
+                    WHERE user_id = %s AND revoked_at IS NULL AND opened_at IS NULL""", (user_id,))
     token, s = secrets.token_urlsafe(32), get_settings()
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=s.share_link_ttl_minutes)
     rows.insert(conn, user_id, "share_links", {"token_hash": _hash(token), "expires_at": expires_at})
     return ShareLink(url=f"{s.share_base_url.rstrip('/')}/r/{token}", expires_at=expires_at,
-                     ttl_minutes=s.share_link_ttl_minutes)
+                     ttl_minutes=s.share_link_ttl_minutes, view_minutes=s.report_view_minutes)
 
 
 def revoke_links(conn: psycopg.Connection, user_id: int) -> None:
+    """동의 철회: 이미 연 레포트까지 모두 닫는다."""
     conn.execute("UPDATE app.share_links SET revoked_at = now() WHERE user_id = %s AND revoked_at IS NULL", (user_id,))
 
 
 def public_report(token: str) -> dict | None:
-    """끈 항목은 키 자체가 없다. 만료 · 폐기 · 없는 토큰은 모두 None."""
+    """처음 열 때 열람 시간이 시작된다. 끈 항목은 키 자체가 없다. 만료 · 폐기 · 없는 토큰은 모두 None."""
+    minutes = get_settings().report_view_minutes
     with connect_web() as conn:
-        report = conn.execute("SELECT sec.public_card(%s)", (_hash(token),)).fetchone()[0]
+        report = conn.execute("SELECT sec.open_report(%s, %s)", (_hash(token), minutes)).fetchone()[0]
     if report is None:
         return None
     for key in ("last_updated_at", "expires_at"):
         report[key] = datetime.fromisoformat(report[key]).astimezone(KST).isoformat()
-    return report | {"notice": NOTICE}
+    return report | {"notice": NOTICE, "view_minutes": minutes}
 
 
 def _hash(token: str) -> bytes:
