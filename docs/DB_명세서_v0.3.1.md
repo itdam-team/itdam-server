@@ -390,10 +390,11 @@ v0.1의 `medication_slots` 테이블과 `medications.daily_times · duration_day
 | user_id | BIGINT | N | FK |
 | token_hash | BYTEA | N | UNIQUE. 토큰 원문(32바이트 랜덤, base64url)은 응답으로 한 번만 내려주고 저장하지 않음 |
 | issued_at | TIMESTAMPTZ | N | |
-| expires_at | TIMESTAMPTZ | N | issued_at + 유효 시간 |
-| revoked_at | TIMESTAMPTZ | Y | 동의 철회 · 탈퇴 · 새 링크 발급 시 |
+| expires_at | TIMESTAMPTZ | N | 열기 전: issued_at + 10분. 처음 열리면 opened_at + 30분으로 바뀜 |
+| opened_at | TIMESTAMPTZ | Y | 웹 레포트를 처음 연 시각(11-9). NULL이면 아직 안 연 QR |
+| revoked_at | TIMESTAMPTZ | Y | 동의 철회 시 모두, 새 링크 발급 시 아직 안 연 링크만 |
 - INDEX(user_id) WHERE revoked_at IS NULL.
-- 🔸 05-01은 화면에 들어올 때마다, 03-06은 시트가 열릴 때마다 새로 발급 → 이전 유효 링크는 revoke(한 사용자당 유효 링크 1개).
+- 🔸 05-01은 화면에 들어올 때마다, 03-06은 시트가 열릴 때마다 새로 발급 → 아직 안 연 이전 링크는 revoke. 이미 연 레포트는 열람 시간이 끝날 때까지 유지.
 - 만료된 행은 하루 1번 배치로 삭제.
 - 웹 레포트 열람 로그는 남기지 않음(🔸 남기려면 토큰 없이 user_id · 시각만).
 
