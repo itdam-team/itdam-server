@@ -1413,7 +1413,8 @@ paths:
       tags: [health-card]
       summary: QR 열람 링크 발급 (05-01 들어올 때·QR 크게 보기, 03-06 시트 열 때)
       description: |
-        새로 발급하면 이전 유효 링크는 폐기됩니다(사용자당 유효 링크 1개).
+        새로 발급하면 아직 열지 않은 이전 링크는 폐기됩니다. 이미 연 레포트는 열람 시간(`view_minutes`)이 끝날 때까지 유지됩니다.
+        `expires_at`은 QR을 찍어야 하는 시각이고, 레포트는 처음 연 때부터 `view_minutes`분 동안 열립니다.
         토큰 원문은 이 응답에서만 한 번 내려가고 서버에 저장되지 않습니다.
         화면(05-01 · 03-06)이 열린 채로 `expires_at`이 지나면 앱이 이 API를 다시 불러 QR을 자동으로 바꿉니다.
       responses:
@@ -1422,7 +1423,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ShareLink' }
-              example: { url: 'https://itdam.example/r/3q9Zk...', expires_at: '2026-11-22T14:10:00+09:00', ttl_minutes: 10 }
+              example: { url: 'https://itdam.example/r/3q9Zk...', expires_at: '2026-11-22T14:10:00+09:00', ttl_minutes: 10, view_minutes: 30 }
         '409':
           description: 열람 동의 없음(`DOCTOR_VIEW_CONSENT_REQUIRED`) 또는 보여줄 항목이 없음(`NO_VISIBLE_ITEMS`)
           content:
@@ -1465,7 +1466,7 @@ paths:
       tags: [public]
       summary: 웹 레포트 데이터 (05-02, 로그인 없음)
       description: |
-        웹 페이지가 이 API로 데이터를 받아 그립니다. 끈 항목은 응답에서 아예 빠집니다.
+        웹 페이지가 이 API로 데이터를 받아 그립니다. 처음 부를 때 열람 시간이 시작되고, 다시 불러도 늘어나지 않습니다. 끈 항목은 응답에서 아예 빠집니다.
         만료·폐기·없는 토큰은 모두 같은 410을 줘서 토큰이 있었는지 알 수 없게 합니다.
         응답 헤더: `Cache-Control: no-store`, `X-Robots-Tag: noindex`. 토큰은 액세스 로그에서 가립니다.
       security: []
@@ -1484,7 +1485,8 @@ paths:
                 header: { name: 홍길동, birth_year: 1958, sex: M, blood_abo: A, blood_rh: POS }
                 notice: 본인이 입력한 내용입니다 · 의료진 미확인
                 last_updated_at: '2026-11-20T10:00:00+09:00'
-                expires_at: '2026-11-22T14:10:00+09:00'
+                expires_at: '2026-11-22T14:35:00+09:00'
+                view_minutes: 30
                 drug_reactions: { state: ENTERED, items: [ { drug_name: CT 조영제, symptom: 어지러움 }, { drug_name: null, symptom: 두드러기 } ] }
                 medications: { state: ENTERED, items: [ { name: 가스티인씨알정, dose_text: 1알, meal_relation: BEFORE, slots: [MORNING] } ] }
                 diagnoses: { state: ENTERED, items: [ { name: 고혈압, period: { type: YEAR, year: 2022 }, hospital_name: 예시의원 } ] }
@@ -2306,11 +2308,12 @@ components:
             share_settings: { $ref: '#/components/schemas/ShareSettingsInput', description: '05-01 끈 구역 제목 옆에 "비공개" 칩. 저장한 적이 없으면 모두 true' }
     ShareLink:
       type: object
-      required: [url, expires_at, ttl_minutes]
+      required: [url, expires_at, ttl_minutes, view_minutes]
       properties:
         url: { type: string, description: QR에 넣을 주소 }
-        expires_at: { type: string, format: date-time }
-        ttl_minutes: { type: integer, description: 🔸 10 }
+        expires_at: { type: string, format: date-time, description: 이때까지 QR을 찍어야 열림 }
+        ttl_minutes: { type: integer, description: 'QR을 찍어야 하는 시간(분). 10' }
+        view_minutes: { type: integer, description: '레포트가 열려 있는 시간(분, 처음 연 때부터). 30' }
     ShareSettingsInput:
       type: object
       required: [show_blood_type, show_medications, show_drug_reactions, show_diagnoses, show_history]
@@ -2331,12 +2334,13 @@ components:
                 agreed_at: { type: string, format: date-time }
                 doc_version: { type: string }
             ttl_minutes: { type: integer }
+            view_minutes: { type: integer }
     PublicReport:
       description: 끈 항목은 키 자체가 없음. 순서는 약 반응 → 먹는 약 → 진단받은 병 → 수술 · 입원 · 몸속 기구. 질문 · 메모 · 들은 설명 · 수치는 넣지 않음
       allOf:
         - $ref: '#/components/schemas/CardSections'
         - type: object
-          required: [header, notice, last_updated_at, expires_at]
+          required: [header, notice, last_updated_at, expires_at, view_minutes]
           properties:
             header:
               type: object
@@ -2360,7 +2364,8 @@ components:
                       drug_name: { type: [string, 'null'] }
                       symptom: { type: string }
             last_updated_at: { type: string, format: date-time }
-            expires_at: { type: string, format: date-time }
+            expires_at: { type: string, format: date-time, description: 레포트가 닫히는 시각 }
+            view_minutes: { type: integer }
     NotificationSettings:
       type: object
       required: [medication_enabled, appointment_enabled, medication_times]

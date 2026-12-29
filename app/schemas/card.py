@@ -92,8 +92,9 @@ class HealthCard(BaseModel):
 
 class ShareLink(BaseModel):
     url: str
-    expires_at: KstDatetime
+    expires_at: KstDatetime  # 이때까지 QR을 찍어야 열린다
     ttl_minutes: int
+    view_minutes: int  # 레포트가 열려 있는 시간(처음 연 때부터)
 
 
 class DoctorViewConsent(BaseModel):
@@ -104,3 +105,4 @@ class DoctorViewConsent(BaseModel):
 class ShareSettings(ShareSettingsIn):
     doctor_view_consent: DoctorViewConsent | None
     ttl_minutes: int
+    view_minutes: int
